@@ -31,7 +31,7 @@
 
 RioOS is an educational **bare-metal ARM64/AArch64 operating-system project**. It boots the custom MyKernel kernel directly in QEMU rather than running as a Linux application. The host operating system supplies the compiler, linker, tests, and QEMU; the guest kernel is freestanding C++17 plus assembly.
 
-**Current source baseline: v1.14.0 — preemptive multitasking: several ELF programs run concurrently on up to 8 CPUs (real-time + fair scheduler, priorities, CPU affinity, 1:1 threads with per-task kernel stacks, futex/pthread synchronisation). See [docs/MULTITASKING.md](docs/MULTITASKING.md).** RioOS is under active development. Host-side tests and release checks cover many subsystems, but a successful build is not a substitute for testing the QEMU window on the target machine.
+**Current source baseline: v1.15.0 — a native phone-style GUI and Linux-like display modes (`serial` / `terminal` / `gui`, switch with Ctrl+Alt+F1/F2); run it with `bash linux/run-gui.sh`. See [docs/GUI.md](docs/GUI.md). Since v1.14.0 — preemptive multitasking: several ELF programs run concurrently on up to 8 CPUs (real-time + fair scheduler, priorities, CPU affinity, 1:1 threads with per-task kernel stacks, futex/pthread synchronisation). See [docs/MULTITASKING.md](docs/MULTITASKING.md).** RioOS is under active development. Host-side tests and release checks cover many subsystems, but a successful build is not a substitute for testing the QEMU window on the target machine.
 
 ## Quick start
 
@@ -43,6 +43,7 @@ Install a Clang/LLVM toolchain that supports `--target=aarch64-none-elf`, Python
 bash linux/build.sh
 bash linux/run.sh             # Serial shell in the current terminal
 bash linux/run-terminal.sh    # Shell in a QEMU window (mouse-wheel scrollback)
+bash linux/run-gui.sh         # Native phone-style GUI in a QEMU window (Ctrl+Alt+F1 = terminal, Ctrl+Alt+F2 = GUI)
 ```
 
 ### Termux on Android
@@ -51,6 +52,7 @@ bash linux/run-terminal.sh    # Shell in a QEMU window (mouse-wheel scrollback)
 bash termux/build.sh
 bash termux/run.sh
 bash termux/run-terminal.sh
+bash termux/run-gui.sh
 ```
 
 For a graphical window, start **Termux:X11** first and use a QEMU build with SDL or GTK support. You can select the SDL backend with `RIOOS_DISPLAY=sdl bash termux/run-terminal.sh`.
@@ -61,6 +63,7 @@ For a graphical window, start **Termux:X11** first and use a QEMU build with SDL
 bash macos/build.sh
 bash macos/run.sh
 bash macos/run-terminal.sh
+bash macos/run-gui.sh
 ```
 
 The macOS window runners default to QEMU's `cocoa` display backend. Set `RIOOS_DISPLAY=sdl` if your QEMU installation uses SDL instead. Your LLVM/Clang must support the bare-metal AArch64 target; Apple's default Clang alone may not provide the full required toolchain.
@@ -71,9 +74,10 @@ The macOS window runners default to QEMU's `cocoa` display backend. Set `RIOOS_D
 .\windows\build.ps1
 .\windows\run.ps1             # Serial shell
 .\windows\run-terminal.ps1    # Shell in a QEMU window (mouse-wheel scrollback)
+.\windows\run-gui.ps1         # Native GUI in a QEMU window
 ```
 
-All platform folders contain the same three entry points: `build`, `run`, and `run-terminal`. Windows uses PowerShell `.ps1` scripts; Linux, Termux, and macOS use Bash `.sh` scripts.
+All platform folders contain the same four entry points: `build`, `run`, `run-terminal` and `run-gui`. Windows uses PowerShell `.ps1` scripts; Linux, Termux, and macOS use Bash `.sh` scripts.
 
 ## Build options
 
@@ -111,8 +115,9 @@ To customize QEMU or tool paths, use the existing environment overrides such as 
 - **Filesystem and storage:** custom filesystem/VFS and a persistent disk image attached through VirtIO block.
 - **Networking:** VirtIO-Net with Ethernet, ARP/IPv4/ICMP, owner-scoped UDP/DNS, and a bounded outbound TCP client. The `httpget <host> [path]` command tests real plain-HTTP access through QEMU user networking; it now also has a DHCP client, a TCP server (`httpd`, listen/accept syscalls) and IPv6 link-local NDP/ICMPv6 (`ping6`). HTTPS/TLS is not included.
 - **Shell:** environment expansion, `export`/`unset`, basic filesystem commands, and in-memory `cat`/`echo` pipelines to `grep`/`wc`.
-- **Terminal window:** QEMU `ramfb` text terminal (DejaVu Sans Mono, Linux-console palette, 2000-line scrollback, mouse-wheel / Shift+PageUp scrolling). It shows only the shell - there is no GUI.
-- **Input:** the window runner attaches VirtIO keyboard and tablet devices (the tablet delivers the wheel without a mouse grab). UART remains available.
+- **Terminal window:** QEMU `ramfb`/virtio-gpu text terminal (DejaVu Sans Mono, Linux-console palette, 2000-line scrollback, mouse-wheel / Shift+PageUp scrolling).
+- **Native GUI (v1.15.0):** a phone-style desktop written in freestanding C++17 inside the kernel - loading screen, lock screen, home screen, control centre, Phone, Messages, Clock (clock, alarms, timer, stopwatch), Settings and a Terminal app that runs the real shell - drawn by an own software renderer into the existing frame buffer, with dirty-rectangle updates. A port of the RioOS V3 web prototype; no browser, WebView or third-party library. Like Linux, RioOS has **display modes** (`serial`, `terminal`, `gui`) that you switch with `Ctrl+Alt+F1/F2` or the `display` command. See [`docs/GUI.md`](./docs/GUI.md).
+- **Input:** the window runners attach VirtIO keyboard and tablet devices (the tablet delivers the wheel without a mouse grab); optional USB keyboard/tablet. One input dispatcher routes events to the shell or to the GUI. UART remains available in every mode.
 - **Validation:** host-side regression tests, release verification, and a GitHub Actions CI workflow.
 
 ## Choosing a run mode
@@ -121,18 +126,20 @@ To customize QEMU or tool paths, use the existing environment overrides such as 
 |---|---|
 | `run` | The original serial shell in a headless QEMU session; use the host terminal for input/output. |
 | `run-terminal` | The same shell shown in a **QEMU window** by the kernel's framebuffer terminal: black background, DejaVu Sans Mono, scroll with the mouse wheel. The serial console also stays on the host terminal. |
+| `run-gui` | A **QEMU window** (virtio-gpu) that boots into the native GUI. Inside the guest, `Ctrl+Alt+F1` switches to the text terminal and `Ctrl+Alt+F2` back to the GUI (`display terminal`, `display gui`, `display serial` from the shell); `RIOOS_MODE=terminal` starts in text mode. |
 
-There is no pixel UI, launcher or `.rpk` app any more. Both modes run the same RioOS shell (not GNU Bash). In the window, type with the keyboard, scroll history with the **mouse wheel** (or **Shift+PageUp/PageDown**); any key or new output returns to the bottom. See [`docs/TERMINAL.md`](./docs/TERMINAL.md).
+The old pixel UI, launcher and `.rpk` apps stay removed; the GUI of 1.15.0 is a new, native one. All modes run the same RioOS shell (not GNU Bash). In the window, type with the keyboard, scroll history with the **mouse wheel** (or **Shift+PageUp/PageDown**); any key or new output returns to the bottom. See [`docs/TERMINAL.md`](./docs/TERMINAL.md).
 
 ## Project layout
 
 ```text
 RioOS/
 ├── README.md                 # Main project overview and quick start
-├── linux/                    # build.sh, run.sh, run-terminal.sh
+├── gui/                      # native GUI: core, graphics, components, desktop, apps, assets
+├── linux/                    # build.sh, run.sh, run-terminal.sh, run-gui.sh
 ├── termux/                   # Android/Termux Bash entry points
 ├── macos/                    # macOS Bash entry points
-├── windows/                  # build.ps1, run.ps1, run-terminal.ps1
+├── windows/                  # build.ps1, run.ps1, run-terminal.ps1, run-gui.ps1
 ├── boot/ drivers/ include/   # Boot code, device drivers, public headers
 ├── kernel/ memory/ process/  # Kernel, memory manager, scheduler/process code
 ├── fs/ net/ userspace/       # Filesystem, network stack, bundled userspace

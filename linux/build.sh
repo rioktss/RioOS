@@ -74,7 +74,7 @@ HOST_TOOLS="${MYKERNEL_TOOLS_DIR:-$HOME/.mykernel-tools}"
 mkdir -p "$HOST_TOOLS"
 
 if [[ "$CLEAN" -eq 1 ]]; then
-    rm -f build/*.o build/kernel.elf build/user_init.elf build/nano.elf build/calc.elf
+    rm -f build/*.o build/gui/*.o build/kernel.elf build/user_init.elf build/nano.elf build/calc.elf
     rm -f "$HOST_TOOLS"/fs_host_test
     rm -f "$HOST_TOOLS"/fs9p_host_test
     rm -f "$HOST_TOOLS"/net_host_test
@@ -86,6 +86,7 @@ if [[ "$CLEAN" -eq 1 ]]; then
     rm -f "$HOST_TOOLS"/fd_host_test
     rm -f "$HOST_TOOLS"/process_host_test
     rm -f "$HOST_TOOLS"/scheduler_process_host_test
+    rm -f "$HOST_TOOLS"/input_host_test "$HOST_TOOLS"/gui_host_test
     rm -f "$HOST_TOOLS"/smp_host_test "$HOST_TOOLS"/console_host_test "$HOST_TOOLS"/sha_host_test "$HOST_TOOLS"/tls_host_test
 fi
 
@@ -115,9 +116,18 @@ ASMFLAGS=(
 MODULES=(
     uart memory string fs vfs process sched_policy scheduler timer interrupt keyboard
     commands version shell history env rtc exceptions syscall user mmu virtio_mmio virtio_input virtio_blk storage thread fd tty task futex mapping jobs sha256 script pci nvme ahci filters textutils shellext usb tls crypto x509 trust ssh netserv fat32 random virtio_rng sshkey virtio_dev virtio_gpu virtio_snd ninep
-    fb console console_font
+    fb console console_font input fwcfg display_mode
     elf virtio_net netstack page_alloc fault diag security smp
     kernel
+)
+
+# The native GUI (gui/): freestanding C++17, same flags as the kernel. Listed explicitly so a stray file never gets linked.
+GUI_SOURCES=(
+    gui/graphics/gfx gui/graphics/animation gui/graphics/font gui/graphics/image gui/graphics/compositor
+    gui/components/ui gui/components/status_bar gui/components/navigation
+    gui/core/gui gui/core/gui_manager gui/core/gui_event gui/core/gui_state gui/core/platform_kernel
+    gui/desktop/home gui/desktop/loading gui/desktop/lockscreen gui/desktop/notification gui/desktop/launcher
+    gui/apps/placeholder gui/apps/settings gui/apps/phone gui/apps/messages gui/apps/clock gui/apps/terminal
 )
 
 # MINIMAL PRINT CUMA INI
@@ -257,6 +267,22 @@ for f in "${MODULES[@]}"; do
     fi
 done
 
+step "5b/9" "Compiling the GUI (${#GUI_SOURCES[@]} files + asset blob)"
+mkdir -p build/gui
+GUI_OBJS=()
+for f in "${GUI_SOURCES[@]}"; do
+    obj="build/gui/$(basename "$f").o"
+    if ! "$CXX" "${CXXFLAGS[@]}" -c "$f.cpp" -o "$obj"; then
+        echo
+        echo "ERROR: gagal compile $f.cpp" >&2
+        exit 1
+    fi
+    GUI_OBJS+=("$obj")
+done
+[[ -f gui/assets/gui_assets.bin ]] || { echo "ERROR: gui/assets/gui_assets.bin missing (python3 tools/gen_gui_assets.py)" >&2; exit 1; }
+"$CLANG" "${ASMFLAGS[@]}" -c gui/assets/gui_assets.S -o build/gui_assets.o
+GUI_OBJS+=(build/gui_assets.o)
+
 step "6/9" "Linking"
 "$LD" -T boot/linker.ld -nostdlib -z max-page-size=0x1000 \
     build/boot.o build/exception_vectors.o build/user_entry.o build/ctx_switch.o build/fpu.o \
@@ -266,6 +292,7 @@ step "6/9" "Linking"
     build/virtio_mmio.o build/virtio_input.o build/virtio_blk.o build/storage.o build/elf.o build/virtio_net.o \
     build/netstack.o build/page_alloc.o build/fault.o build/diag.o build/security.o \
     build/fb.o build/console.o build/console_font.o build/thread.o build/fd.o build/tty.o build/smp.o build/task.o build/futex.o build/mapping.o build/jobs.o build/sha256.o build/script.o build/pci.o build/nvme.o build/ahci.o build/filters.o build/textutils.o build/shellext.o build/usb.o build/tls.o build/crypto.o build/x509.o build/trust.o build/ssh.o build/netserv.o build/fat32.o build/random.o build/virtio_rng.o build/sshkey.o build/virtio_dev.o build/virtio_gpu.o build/virtio_snd.o build/ninep.o \
+    build/input.o build/fwcfg.o build/display_mode.o "${GUI_OBJS[@]}" \
     -o build/kernel.elf
 
 step "7/9" "Verifying ELF"
@@ -382,6 +409,27 @@ python3 tests/gen_pki.py "$HOST_TOOLS/pki" > /dev/null 2>&1 && {
     tests/console_host_test.cpp drivers/console.cpp drivers/console_font.cpp drivers/fb.cpp \
     -o "$HOST_TOOLS/console_host_test"
 "$HOST_TOOLS/console_host_test" > /dev/null
+
+# Input dispatcher (virtio-input / USB -> shell queue or GUI sink) and the native GUI (renderer clipping against guard bands,
+# scaling, fonts, damaged asset blobs, tweens, gestures, apps, compositor, random input, allocation failures, leaks).
+# Built with address + undefined-behaviour sanitizers when the toolchain has them.
+host_san_build() {
+    local out="$1"; shift
+    if "$CXX" -std=c++17 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined "$@" -o "$out" 2>/dev/null; then
+        return 0
+    fi
+    echo "note: sanitizers unavailable for $(basename "$out"); building without them"
+    "$CXX" -std=c++17 -O1 -g "$@" -o "$out"
+}
+host_san_build "$HOST_TOOLS/input_host_test" -Wall -Wextra -pedantic -iquote include -DHOST_TEST tests/input_host_test.cpp
+"$HOST_TOOLS/input_host_test" > /dev/null
+GUI_HOST_SRC=()
+for f in gui/graphics/*.cpp gui/components/*.cpp gui/core/*.cpp gui/desktop/*.cpp gui/apps/*.cpp; do
+    [[ "$f" == */platform_kernel.cpp ]] || GUI_HOST_SRC+=("$f")
+done
+host_san_build "$HOST_TOOLS/gui_host_test" -Wall -Wextra -DHOST_TEST -iquote include -Itests \
+    tests/gui_host_platform.cpp "${GUI_HOST_SRC[@]}" tests/gui_host_test.cpp
+"$HOST_TOOLS/gui_host_test" gui/assets/gui_assets.bin > /dev/null
 
 # MINIMAL SUCCESS
 printf 'build success\n'

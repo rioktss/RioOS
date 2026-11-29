@@ -277,6 +277,13 @@ static char kbd_char(uint8_t k, uint8_t mod)
         c = up ? hid_shift[k] : hid_plain[k];
     }
     else if (k == 0x4C) c = 0x7F;                                  /* Delete */
+    else if (k == 0x4A) c = (char)0x86;                            /* Home */
+    else if (k == 0x4D) c = (char)0x87;                            /* End */
+    else if (k == 0x3A || k == 0x3B)                               /* Ctrl+Alt+F1 / F2 (or Ctrl+Shift): text console / GUI */
+    {
+        int alt = (mod & 0x44) != 0;
+        if (ctrl && (alt || shift)) c = (char)(k == 0x3A ? 0xA1 : 0xA2);
+    }
     else if (k == 0x52) c = (char)0x80;
     else if (k == 0x51) c = (char)0x81;
     else if (k == 0x50) c = (char)0x82;
@@ -908,17 +915,12 @@ void usb_rescan()
 
 int usb_try_get_key(char* out)
 {
+    /* raw: PgUp/PgDn and the console are the business of the input dispatcher (input.cpp), the only caller */
     usb_poll();
-    while (kq_h != kq_t)
-    {
-        char c = keyq[kq_t]; kq_t = (kq_t + 1U) & 63U;
-        if ((unsigned char)c == 0x84U) { console_scroll_pages(1); continue; }       /* PgUp / PgDn scroll the console, as with virtio-input */
-        if ((unsigned char)c == 0x85U) { console_scroll_pages(-1); continue; }
-        console_snap_to_bottom();
-        *out = c;
-        return 1;
-    }
-    return 0;
+    if (kq_h == kq_t) return 0;
+    *out = keyq[kq_t];
+    kq_t = (kq_t + 1U) & 63U;
+    return 1;
 }
 
 int usb_poll_event(struct RioInputEvent* event)

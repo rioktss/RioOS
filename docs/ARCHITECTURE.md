@@ -258,6 +258,12 @@ virtio_blk.cpp
 virtio_net.cpp
 fb.cpp
 font.cpp
+console.cpp
+virtio_gpu.cpp
+virtio_input.cpp
+usb.cpp
+input.cpp        (single input dispatcher, v1.15.0)
+fwcfg.cpp        (fw_cfg reader: boot display mode and time zone, v1.15.0)
 ```
 
 This separation makes it easier to reason about the boundary between generic kernel services and QEMU/virtio-specific hardware interfaces.
@@ -290,7 +296,9 @@ See [`../tests/TEST_MATRIX.md`](../tests/TEST_MATRIX.md).
 | Where are block/network drivers? | `drivers/virtio_*.cpp`, `drivers/storage.cpp` |
 | How are user programs built? | `userspace/`, `linux/build.sh` |
 | How is the kernel linked? | `boot/linker.ld` |
-| How is QEMU launched? | `linux/run.sh`, `windows/run.ps1` |
+| How is QEMU launched? | `linux/run.sh`, `windows/run.ps1`; the GUI window: `linux/run-gui.sh`, `windows/run-gui.ps1` |
+| Where is the GUI? | `gui/` (core, graphics, components, desktop, apps, assets), `include/gui/`, [GUI.md](./GUI.md) |
+| Who owns the screen and the input devices? | `kernel/display_mode.cpp` (SERIAL / TERMINAL / GUI), `drivers/input.cpp` (single dispatcher) |
 
 ## Architectural philosophy
 
@@ -334,3 +342,16 @@ The generic timer runs as a 100 Hz periodic system tick from boot; EL0 is entere
 ## Preemptive multitasking (v1.14.0)
 
 Timer IRQ preempts EL0; every task (process main thread or user thread) owns a 32 KiB kernel stack and is switched by `thread.cpp` under the big kernel lock; `process/sched_policy.cpp` implements the real-time/fair/idle classes (host-testable) and `process/scheduler.cpp` the per-CPU run queues with affinity and IPI kicks. See [MULTITASKING.md](./MULTITASKING.md).
+
+
+## Native GUI and display modes (v1.15.0)
+
+The QEMU window can show either the text console or a **native phone-style GUI** that is part of the kernel (`gui/`, freestanding C++17,
+own software renderer, no third-party code). Both draw into the one frame buffer that `drivers/fb.cpp` already owns
+(`ramfb` or virtio-gpu 2D, flushed with `fb_present_rows()`); no second GPU path exists. `kernel/display_mode.cpp` owns the **display mode**
+(`serial`, `terminal`, `gui`) and guarantees that only one of console and GUI draws: entering the GUI detaches the console (it keeps
+its text model for the Terminal app), leaving repaints it. `drivers/input.cpp` is the single reader of virtio-input and USB events and routes
+them to the shell key queue or to the GUI (`input_set_sink`); the mode hotkeys (Ctrl+Alt+F1/F2) are handled there. The GUI is driven
+from the shell thread's idle hooks (`display_idle()` at most every 8 ms, 100 Hz timer clock for animations), so no interrupt is masked
+to render and the UART shell keeps working in every mode. The compositor diffs scenes and flushes dirty rows only.
+Design, audit table, memory use, limits and tests: [GUI.md](./GUI.md).

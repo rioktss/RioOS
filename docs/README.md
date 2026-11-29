@@ -10,6 +10,7 @@ RioOS is an ARM64/AArch64 bare-metal operating system project built around the M
 |---|---|
 | [`BUILD_AND_RUN.md`](./BUILD_AND_RUN.md) | Install tools, build the kernel, launch QEMU, troubleshoot |
 | [`ARCHITECTURE.md`](./ARCHITECTURE.md) | Understand the kernel and subsystem relationships |
+| [`GUI.md`](./GUI.md) | The native GUI (v1.15.0): display modes, architecture, audit, apps, limits, tests |
 | [`LEARN.md`](./LEARN.md) | Follow a practical study path from boot to userspace |
 | [`DEVELOPMENT.md`](./DEVELOPMENT.md) | Tests, debugging, coding workflow, and contributions |
 | [`ROADMAP.md`](./ROADMAP.md) | Current direction and future work |

@@ -27,28 +27,43 @@
 #include "virtio_input.h"
 #include "console.h"
 #include "interrupt.h"
-#include "usb.h"
+#include "input.h"
 
-static char pending_key = 0;
-static int pending_valid = 0;
+/* Keys typed into the shell by something other than a device (the GUI Terminal app). They are served before anything
+   else, in order, exactly like keys from the keyboard. */
+#define KEY_INJECT_SIZE 64U
+static uint8_t inject_ring[KEY_INJECT_SIZE];
+static uint32_t inject_head = 0, inject_tail = 0;
 
 void keyboard_init()
 {
-    pending_key = 0;
-    pending_valid = 0;
+    inject_head = inject_tail = 0;
     virtio_input_init();
     uart_puts("Keyboard initialized (UART + VirtIO input when available).\r\n");
+}
+
+void keyboard_inject(int key)
+{
+    uint32_t next = (inject_head + 1U) % KEY_INJECT_SIZE;
+    if (next == inject_tail) return;        /* full: drop, like a keyboard buffer */
+    inject_ring[inject_head] = (uint8_t)key;
+    inject_head = next;
+}
+
+static int inject_pop(char* out)
+{
+    if (inject_head == inject_tail) return 0;
+    *out = (char)inject_ring[inject_tail];
+    inject_tail = (inject_tail + 1U) % KEY_INJECT_SIZE;
+    return 1;
 }
 
 int keyboard_try_getc(char* out)
 {
     if (!out) return 0;
-    if (pending_valid)
-    {
-        *out = pending_key; pending_valid = 0; return 1;
-    }
-    if (virtio_input_try_get_key(out)) return 1;
-    if (usb_try_get_key(out)) return 1;
+    if (inject_pop(out)) return 1;
+    input_pump();                       /* the one reader of virtio-input and USB; in GUI mode it feeds the GUI instead */
+    if (input_key_pop(out)) return 1;
     int c = uart_try_getc();
     if (c >= 0) { console_snap_to_bottom(); *out = (char)c; return 1; }
     console_flush(); /* idle: make sure pending output is on screen */
@@ -57,12 +72,10 @@ int keyboard_try_getc(char* out)
 
 int keyboard_has_data()
 {
-    char c;
-    if (pending_valid) return 1;
-    if (!virtio_input_try_get_key(&c) && !usb_try_get_key(&c)) return uart_has_data();
-    pending_key = c;
-    pending_valid = 1;
-    return 1;
+    if (inject_head != inject_tail) return 1;
+    input_pump();
+    if (input_key_pending()) return 1;
+    return uart_has_data();
 }
 
 char keyboard_getc()

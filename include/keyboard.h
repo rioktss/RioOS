@@ -29,5 +29,7 @@ void keyboard_init();
 char keyboard_getc();
 int keyboard_has_data();
 int keyboard_try_getc(char* out);
+/* queue a key as if it had been typed (the GUI Terminal app); served before device and serial input */
+void keyboard_inject(int key);
 
 #endif

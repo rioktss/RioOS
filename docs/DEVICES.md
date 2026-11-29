@@ -4,12 +4,14 @@ All four are polled drivers (no interrupts) for QEMU's `virt` machine. The virti
 transport, so QEMU needs `-global virtio-mmio.force-legacy=false` (already in every run script). The shared transport
 helper is `include/virtio_dev.h` / `drivers/virtio_dev.cpp`.
 
-Run scripts (`run.sh`, `run-terminal.sh` for Linux, macOS, Termux, and the `.ps1` equivalents) accept optional switches; the
+Run scripts (`run.sh`, `run-terminal.sh`, `run-gui.sh` for Linux, macOS, Termux, and the `.ps1` equivalents) accept optional switches; the
 defaults are unchanged:
 
 | variable | effect |
 |---|---|
-| `RIOOS_GPU=virtio` | virtio-gpu instead of ramfb (terminal scripts) |
+| `RIOOS_GPU=virtio` | virtio-gpu instead of ramfb (terminal scripts; `run-gui` uses virtio-gpu by default, `RIOOS_GPU=ramfb` selects the fallback) |
+| `RIOOS_MODE=serial\|terminal\|gui` | initial display mode of `run-gui` (default `gui`), passed to the guest as fw_cfg `opt/rioos/display`; `run.sh` / `run-terminal.sh` pass nothing and the guest defaults to the text terminal (serial when there is no display) |
+| `RIOOS_TZ=<minutes>` | `run-gui`: time zone of the GUI clock in minutes east of UTC (default: the host's, e.g. `420`), fw_cfg `opt/rioos/tz`; in the guest use `tz +07:00` |
 | `RIOOS_USB=1` | `qemu-xhci` + `usb-kbd` + `usb-tablet` |
 | `RIOOS_SOUND=<driver>` | `virtio-sound` with a host audio driver (`pa`, `alsa`, `coreaudio`, `dsound`, `sdl`, `wav`); `1` = platform default; `wav` writes `$RIOOS_WAV` (default `rioos-audio.wav`) |
 | `RIOOS_9P=<dir>[,<dir2>]` | host folders as virtio-9p shares `share0`, `share1` (not on Windows: QEMU there has no virtfs) |

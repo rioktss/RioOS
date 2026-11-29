@@ -181,5 +181,5 @@ secondary_hang:
 .section .stack, "aw", %nobits
 .align 12
 stack:
-    .skip 16384
+    .skip 65536     /* was 16 KiB; the shell thread also runs the GUI frame loop (display_idle), which needs headroom */
 stack_top:

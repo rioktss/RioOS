@@ -4,6 +4,8 @@ build/
 *.elf
 *.bin
 *.map
+# the GUI asset blob is a source input (incbin'd by gui/assets/gui_assets.S)
+!gui/assets/gui_assets.bin
 
 # Generated tools
 .mykernel-tools/

@@ -55,7 +55,7 @@ Build and immediately boot the serial/headless runner:
 ./linux/build.sh --run
 ```
 
-For the shell in a QEMU window (mouse-wheel scrollback), use `./linux/run-terminal.sh`.
+For the shell in a QEMU window (mouse-wheel scrollback), use `./linux/run-terminal.sh`; for the native GUI, use `./linux/run-gui.sh` (see [GUI.md](./GUI.md)).
 
 ## 4. Arch Linux
 
@@ -178,7 +178,7 @@ The source of truth is the runner script itself:
 - [`linux/run.sh`](../linux/run.sh)
 - [`windows/run.ps1`](../windows/run.ps1)
 
-To open the RioOS shell in a QEMU window, use `linux/run-terminal.sh` on Linux/WSL, `termux/run-terminal.sh` on Termux:X11, `macos/run-terminal.sh` on macOS, or `windows/run-terminal.ps1` in PowerShell. Linux and Termux can select SDL with `RIOOS_DISPLAY=sdl` when GTK is unavailable; macOS defaults to Cocoa and can select SDL. The window needs `ramfb` plus VirtIO keyboard/tablet devices (the scripts check for them). The `run` script stays the serial-console option in the host terminal.
+To open the native GUI in a QEMU window, use `linux/run-gui.sh` (`termux/`, `macos/` `run-gui.sh`, `windows/run-gui.ps1`; virtio-gpu, `RIOOS_GPU=ramfb` for the fallback; `Ctrl+Alt+F1` / `Ctrl+Alt+F2` switch between text terminal and GUI). To open the RioOS shell in a QEMU window, use `linux/run-terminal.sh` on Linux/WSL, `termux/run-terminal.sh` on Termux:X11, `macos/run-terminal.sh` on macOS, or `windows/run-terminal.ps1` in PowerShell. Linux and Termux can select SDL with `RIOOS_DISPLAY=sdl` when GTK is unavailable; macOS defaults to Cocoa and can select SDL. The window needs `ramfb` plus VirtIO keyboard/tablet devices (the scripts check for them). The `run` script stays the serial-console option in the host terminal.
 
 ## 10. Build outputs
 
@@ -207,6 +207,10 @@ LD=/path/to/ld.lld \
 QEMU=/path/to/qemu-system-aarch64 \
 ./linux/build.sh
 ```
+
+`linux/build.sh` builds `input_host_test` and `gui_host_test` with AddressSanitizer + UBSan when the compiler ships the sanitizer runtime;
+otherwise it prints `note: sanitizers unavailable ...` and builds them without (the tests still run). The default `clang++` on a stock Ubuntu
+has no ASan runtime unless `libclang-rt-dev` is installed; `CXX=g++ ./linux/build.sh` uses the GCC runtime and keeps the sanitizers on.
 
 The QEMU runners also support:
 
@@ -352,6 +356,6 @@ After launching QEMU on a host with `qemu-system-aarch64`, try `smp` and `fbinfo
 
 ## Terminal window and timer IRQ (v1.13.0)
 
-`run.sh` / `run.ps1` start RioOS in the host terminal. `run-terminal.sh` / `run-terminal.ps1` start it in a QEMU window (GTK or SDL; Cocoa on macOS) with `-device ramfb`, `virtio-keyboard-device` and `virtio-tablet-device`: the kernel draws the shell with a DejaVu Sans Mono terminal font and you scroll history with the mouse wheel (or Shift+PageUp/PageDown). There is no GUI, launcher or `.rpk` package any more. Details: [TERMINAL.md](./TERMINAL.md).
+`run.sh` / `run.ps1` start RioOS in the host terminal. `run-terminal.sh` / `run-terminal.ps1` start it in a QEMU window (GTK or SDL; Cocoa on macOS) with `-device ramfb`, `virtio-keyboard-device` and `virtio-tablet-device`: the kernel draws the shell with a DejaVu Sans Mono terminal font and you scroll history with the mouse wheel (or Shift+PageUp/PageDown). The old pixel UI and `.rpk` packages are gone; since 1.15.0 `run-gui.sh` shows a new native GUI (see [GUI.md](./GUI.md)). Details: [TERMINAL.md](./TERMINAL.md).
 
 The timer IRQ is active (100 Hz) at boot and while EL0 programs run: try `irq status` and `irq selftest`. Details: [TIMER_IRQ.md](./TIMER_IRQ.md).

@@ -1,4 +1,4 @@
-# RioOS shell guide (v1.14.0)
+# RioOS shell guide (v1.15.0)
 
 The RioOS shell is a small built-in shell, not GNU Bash. Version 1.14.0 turns
 it from a demo prompt into something you can actually script and pipe with.
@@ -73,6 +73,17 @@ echo "alias ll=ls -l" > .riorc
 ```
 
 Aliases are expanded once at the start of a command, so they cannot loop.
+
+## Display modes (v1.15.0)
+
+| Command | Meaning |
+|---|---|
+| `display` / `display status` | current mode (serial, terminal or gui), whether a display exists, frame and input counters |
+| `display terminal` / `display gui` / `display serial` | switch the QEMU window between the text console, the native GUI and nothing |
+| `startgui` / `stopgui` | same as `display gui` / `display terminal` |
+| `tz [+HH:MM \| hours \| minutes]` | time zone of the GUI clock (the RTC and `date` stay UTC) |
+
+The hotkeys `Ctrl+Alt+F1` (terminal) and `Ctrl+Alt+F2` (GUI) do the same; `Ctrl+Shift+F1/F2` is an alternative for hosts that grab Ctrl+Alt. See [GUI.md](./GUI.md).
 
 ## Implementation notes
 

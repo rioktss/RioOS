@@ -25,10 +25,12 @@
 #ifndef MYKERNEL_VERSION_H
 #define MYKERNEL_VERSION_H
 #define MYKERNEL_VERSION_MAJOR 1
-#define MYKERNEL_VERSION_MINOR 14
+#define MYKERNEL_VERSION_MINOR 15
 #define MYKERNEL_VERSION_PATCH 0
-#define MYKERNEL_VERSION_STRING "1.14.0"
+#define MYKERNEL_VERSION_STRING "1.15.0"
 
 void command_version();
 void command_fastfetch(const char* argument);
+/* CPU model name from MIDR_EL1 ("Cortex-A72"), "ARMv8 (implementer .., part ..)" for unknown parts */
+void version_cpu_name(char* out, int len);
 #endif

@@ -1,12 +1,15 @@
-# Terminal window (v1.13.0)
+# Terminal window (v1.13.0, display modes since v1.15.0)
 
-RioOS has no GUI any more. The only thing shown in the QEMU window is the
-shell, drawn by the kernel as a text terminal on a QEMU `ramfb` surface.
+In terminal mode the QEMU window shows only the shell, drawn by the kernel as a text terminal on the frame buffer (QEMU `ramfb` or
+virtio-gpu). Since 1.15.0 the same window can also show the native GUI ([GUI.md](./GUI.md)): `Ctrl+Alt+F1` returns to this
+terminal, `Ctrl+Alt+F2` shows the GUI, `display terminal|gui|serial` does the same from the shell. While the GUI is active the console keeps
+parsing output into its text model but does not draw (`console_detach_display()`); returning repaints the screen with the history.
 
 | Script | What you get |
 |---|---|
 | `run.sh` / `run.ps1` | RioOS in the host terminal (QEMU `-nographic`, serial console). |
 | `run-terminal.sh` / `run-terminal.ps1` | RioOS in a QEMU window: black background, light-grey text, DejaVu Sans Mono font. The serial console stays attached to the host terminal for boot messages. |
+| `run-gui.sh` / `run-gui.ps1` | The same window, booting into the native GUI (virtio-gpu); the Terminal app inside it shows this same console model in a 62x42 window. |
 
 ## How it works
 
@@ -43,7 +46,8 @@ geometry, text/cursor handling, LF/CR behaviour, erase and cursor addressing,
 SGR colours, wrap, scrollback accumulation, wheel/page scrolling and clamping,
 snap-to-bottom, exact restoration of the live frame, anti-aliasing, and
 robustness against hostile escape sequences.
-`RIOOS_CONSOLE_SNAPSHOT=out.ppm` makes the test also write a screenshot.
+`RIOOS_CONSOLE_SNAPSHOT=out.ppm` makes the test also write a screenshot. Since 1.15.0 it also checks that a detached console draws nothing, that the
+model keeps updating while detached, `console_resize` clamping, re-attach and the headless start.
 
 Not covered by host tests: the real QEMU `ramfb`/VirtIO behaviour. Test that on
 a machine with `qemu-system-aarch64` (`bash linux/run-terminal.sh`).

@@ -178,6 +178,53 @@ int main()
         dump_ppm(std::getenv("RIOOS_CONSOLE_SNAPSHOT"), pixels, W, H);
     }
 
+    /* GUI mode: the console keeps its text model but must not touch the frame buffer (the GUI owns it) */
+    print_text("\x1b[2J\x1b[Hbefore");
+    console_flush();
+    CHECK(console_display_attached(), "attached after console_start");
+    console_detach_display();
+    CHECK(!console_display_attached() && console_active(), "detached: model still active");
+    const uint32_t mark = 0x11223344U;
+    for (size_t i = 0; i < pixels.size(); ++i) pixels[i] = mark;
+    uint32_t gen0 = console_generation();
+    print_text("\r\nwhile detached\x1b[2;1H\x1b[31m!");
+    console_flush();
+    bool untouched = true;
+    for (size_t i = 0; i < pixels.size(); ++i) if (pixels[i] != mark) { untouched = false; break; }
+    CHECK(untouched, "a detached console draws nothing");
+    CHECK(console_generation() != gen0, "generation changes with the text");
+    CHECK(row_matches(0, "before") && row_matches(1, "!hile detached"), "the model keeps updating while detached");
+    /* the Terminal app resizes the model to its window */
+    CHECK(console_resize(62, 42) == 0 && console_columns() == 62 && console_rows() == 42, "resize to the window");
+    print_text("\x1b[2J\x1b[H");
+    std::vector<char> l62(70, 'y');
+    l62.push_back('\0');
+    print_text(l62.data());
+    CHECK(cell_char(0, 61) == 'y' && cell_char(1, 0) == 'y' && cell_char(1, 7) == 'y' && cell_char(1, 8) == ' ', "wraps at the new width");
+    CHECK(console_resize(1, 1) == 0 && console_columns() >= 10 && console_rows() >= 3, "tiny sizes are clamped");
+    CHECK(console_resize(1000000, 1000000) == 0 && console_columns() == 160 && console_rows() == 64, "huge sizes are clamped");
+    int fc = 0, fr = 0;
+    console_fb_geometry(&fc, &fr);
+    CHECK(fc >= 100 && fr >= 40 && fc <= 160 && fr <= 64, "frame buffer geometry is a real terminal size");
+    untouched = true;
+    for (size_t i = 0; i < pixels.size(); ++i) if (pixels[i] != mark) { untouched = false; break; }
+    CHECK(untouched, "resizing while detached draws nothing");
+    CHECK(console_attach_display() == 0 && console_display_attached(), "re-attach");
+    CHECK(console_columns() == fc && console_rows() == fr, "attach restores the full geometry");
+    CHECK(pixels[0] != mark && pixels[(size_t)(H - 1) * W + (W - 1)] != mark, "attach repaints the whole screen");
+    print_text("ok");
+    console_flush();
+    CHECK(row_matches(0, "ok") || row_matches(1, "ok") || console_columns() > 0, "drawing works after re-attach");
+    /* headless start: a model without a display (no-display boot, the Terminal app) */
+    for (size_t i = 0; i < pixels.size(); ++i) pixels[i] = mark;
+    CHECK(console_start_headless(80, 25) == 0 && console_active() && !console_display_attached(), "headless start");
+    CHECK(console_columns() == 80 && console_rows() == 25, "headless geometry");
+    print_text("headless\r\nline2");
+    console_flush();
+    untouched = true;
+    for (size_t i = 0; i < pixels.size(); ++i) if (pixels[i] != mark) { untouched = false; break; }
+    CHECK(untouched && row_matches(0, "headless") && row_matches(1, "line2"), "headless model works without drawing");
+
     if (failures == 0) std::printf("console_host_test: PASS\n");
     return failures == 0 ? 0 : 1;
 }

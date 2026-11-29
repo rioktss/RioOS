@@ -179,3 +179,18 @@ Not implemented: secondary CPU release, per-CPU stacks/state, interrupt routing 
 - 1:1 threads with per-task 32 KiB kernel stacks and guard pages, TLS, futex (PI, robust, requeue, bitset), pthread/semaphore library, cancellation.
 - Fixed-size tables (processes, run queue, descriptors, pipes, sockets, ...) replaced by dynamic ones; `poll`/`qsort` limits removed.
 - Remaining architectural limits: big kernel lock, <= 8 CPUs, 128 MiB RAM, QEMU-only testing. Details: [MULTITASKING.md](./MULTITASKING.md).
+
+
+## Native GUI and display modes (v1.15.0)
+
+- New native GUI (`gui/`): freestanding C++17 port of the RioOS V3 web prototype - loading, lock and home screens, control centre,
+  notification banner, Phone, Messages, Clock (clock, alarm, timer, stopwatch), Settings and a Terminal app that drives the real shell.
+- Own software renderer (anti-aliased shapes, blur, shadows, fonts, icons) and a dirty-rectangle compositor on the existing frame buffer
+  (ramfb / virtio-gpu 2D); assets from the RioOS V3 package are embedded in the kernel image.
+- Display modes `serial` / `terminal` / `gui`, switched with `Ctrl+Alt+F1/F2` or `display`; boot mode from fw_cfg (`run-gui` scripts); GUI never
+  draws over the console and the UART shell always works.
+- One input dispatcher for virtio-input and USB keyboards and tablets.
+- Host tests with sanitizers for the renderer, scaling, asset validation, gestures, apps, compositor, input dispatcher and allocation failures;
+  QEMU sessions with screenshot checks. See [GUI.md](./GUI.md).
+- Not done: interrupt-driven rendering (the GUI pauses during long non-idle shell commands), on-screen keyboard, GPU acceleration, other
+  resolutions, real hardware.

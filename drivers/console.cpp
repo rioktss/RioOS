@@ -79,6 +79,14 @@ static int csi_private = 0;
 static int pending_bytes = 0;
 static int dirty = 1;
 static int bar_drawn = 0;
+static int attached = 0;        /* 1: the model is drawn on the frame buffer; 0: headless (the GUI owns the screen) */
+static uint32_t generation = 1; /* bumped on every change a reader of the cells could notice */
+
+static void touch()
+{
+    dirty = 1;
+    ++generation;
+}
 
 static uint16_t* line_ptr(int absolute)
 {
@@ -311,32 +319,145 @@ static void console_reset_state()
     for (int r = 0; r < CON_MAX_ROWS; ++r)
         for (int c = 0; c < CON_MAX_COLS; ++c) shown[r][c] = 0xFFFFFFFFU;
     bar_drawn = 0;
-    dirty = 1;
+    touch();
 }
 
-static void geometry_from_fb()
+static void fb_geometry(int* out_cols, int* out_rows)
 {
     int w = fb_get_width(), h = fb_get_height();
-    cols = (w - 2 * CON_MARGIN_X - CON_BAR_WIDTH) / CONSOLE_FONT_W;
-    rows = (h - 2 * CON_MARGIN_Y) / CONSOLE_FONT_H;
-    if (cols > CON_MAX_COLS) cols = CON_MAX_COLS;
-    if (rows > CON_MAX_ROWS) rows = CON_MAX_ROWS;
-    if (cols < 20) cols = 20;
-    if (rows < 5) rows = 5;
+    int c = (w - 2 * CON_MARGIN_X - CON_BAR_WIDTH) / CONSOLE_FONT_W;
+    int r = (h - 2 * CON_MARGIN_Y) / CONSOLE_FONT_H;
+    if (c > CON_MAX_COLS) c = CON_MAX_COLS;
+    if (r > CON_MAX_ROWS) r = CON_MAX_ROWS;
+    if (c < 20) c = 20;
+    if (r < 5) r = 5;
+    *out_cols = c;
+    *out_rows = r;
+}
+
+static void invalidate_screen()
+{
+    for (int r = 0; r < CON_MAX_ROWS; ++r)
+        for (int c = 0; c < CON_MAX_COLS; ++c) shown[r][c] = 0xFFFFFFFFU;
+    bar_drawn = 0;
 }
 
 int console_start()
 {
     if (!fb_is_ready() || fb_buffer() == 0) return -1;
-    geometry_from_fb();
+    fb_geometry(&cols, &rows);
     console_reset_state();
     fb_clear(palette[CON_BG_DEFAULT]);
     fb_present();
     active = 1;
+    attached = 1;
+    return 0;
+}
+
+int console_start_headless(int want_cols, int want_rows)
+{
+    if (want_cols < 10) want_cols = 10;
+    if (want_cols > CON_MAX_COLS) want_cols = CON_MAX_COLS;
+    if (want_rows < 3) want_rows = 3;
+    if (want_rows > CON_MAX_ROWS) want_rows = CON_MAX_ROWS;
+    cols = want_cols;
+    rows = want_rows;
+    console_reset_state();
+    active = 1;
+    attached = 0;
+    return 0;
+}
+
+int console_attach_display()
+{
+    if (!active) return -1;
+    if (!fb_is_ready() || fb_buffer() == 0) return -1;
+    int c = 0, r = 0;
+    fb_geometry(&c, &r);
+    console_resize(c, r);
+    invalidate_screen();
+    fb_clear(palette[CON_BG_DEFAULT]);
+    fb_present();
+    attached = 1;
+    touch();
+    console_flush();
+    return 0;
+}
+
+void console_detach_display()
+{
+    attached = 0;
+}
+
+int console_display_attached() { return active && attached; }
+
+void console_fb_geometry(int* out_cols, int* out_rows)
+{
+    int c = 0, r = 0;
+    fb_geometry(&c, &r);
+    if (out_cols) *out_cols = c;
+    if (out_rows) *out_rows = r;
+}
+
+int console_resize(int want_cols, int want_rows)
+{
+    if (!active) return -1;
+    if (want_cols < 10) want_cols = 10;
+    if (want_cols > CON_MAX_COLS) want_cols = CON_MAX_COLS;
+    if (want_rows < 3) want_rows = 3;
+    if (want_rows > CON_MAX_ROWS) want_rows = CON_MAX_ROWS;
+    if (want_cols == cols && want_rows == rows) return 0;
+    int old_rows = rows;
+    if (want_rows < old_rows)
+    {
+        /* keep the cursor line on screen: the lines above it move into the history */
+        int shift = crow - (want_rows - 1);
+        if (shift > 0) { screen_base += shift; crow -= shift; }
+    }
+    else if (want_rows > old_rows)
+    {
+        /* pull history down to fill the taller screen, blank whatever is left below */
+        int want = want_rows - old_rows;
+        int pull = screen_base - history_floor;
+        if (pull > want) pull = want;
+        if (pull > CON_LINES - old_rows) pull = CON_LINES - old_rows;
+        if (pull < 0) pull = 0;
+        int first_new = screen_base + old_rows;
+        screen_base -= pull;
+        crow += pull;
+        int last_new = screen_base + want_rows - 1;
+        for (int a = first_new; a <= last_new; ++a) clear_line_range(a, 0, CON_MAX_COLS);
+    }
+    rows = want_rows;
+    cols = want_cols;
+    view_back = 0;
+    wrap_pending = 0;
+    if (saved_row >= rows) saved_row = rows - 1;
+    if (saved_col >= cols) saved_col = cols - 1;
+    clamp_cursor();
+    invalidate_screen();
+    if (attached) fb_clear(palette[CON_BG_DEFAULT]);
+    touch();
     return 0;
 }
 
 int console_active() { return active; }
+uint32_t console_generation() { return generation; }
+
+uint16_t console_cell_at(int row, int col)
+{
+    if (!active || row < 0 || row >= rows || col < 0 || col >= cols) return 0x0720;
+    int abs_line = screen_base - view_back + row;
+    if (abs_line < 0) return 0x0720;
+    return line_ptr(abs_line)[col];
+}
+
+int console_cursor_info(int* out_row, int* out_col)
+{
+    if (out_row) *out_row = crow;
+    if (out_col) *out_col = ccol;
+    return cursor_visible && view_back == 0;
+}
 int console_columns() { return cols; }
 int console_rows() { return rows; }
 int console_scroll_offset() { return view_back; }
@@ -344,7 +465,7 @@ int console_scrollback_lines() { return max_back(); }
 
 void console_snap_to_bottom()
 {
-    if (view_back != 0) { view_back = 0; dirty = 1; }
+    if (view_back != 0) { view_back = 0; touch(); }
 }
 
 void console_scroll_lines(int lines)
@@ -353,7 +474,7 @@ void console_scroll_lines(int lines)
     int next = view_back + lines;
     if (next < 0) next = 0;
     if (next > max_back()) next = max_back();
-    if (next != view_back) { view_back = next; dirty = 1; }
+    if (next != view_back) { view_back = next; touch(); }
     console_flush();
 }
 
@@ -438,7 +559,7 @@ void console_putc(char c)
     /* New output while reading history jumps back to the live screen. */
     if (view_back != 0) { view_back = 0; }
     feed(c);
-    dirty = 1;
+    touch();
     if (++pending_bytes >= CON_FLUSH_BYTES) console_flush();
 }
 
@@ -523,7 +644,7 @@ static int draw_scroll_bar()
 
 void console_flush()
 {
-    if (!active || !dirty) { pending_bytes = 0; return; }
+    if (!active || !attached || !dirty) { pending_bytes = 0; return; }
     int first_row = rows, last_row = -1;
     int top_abs = screen_base - view_back;
     int show_cursor = cursor_visible && view_back == 0;
@@ -565,5 +686,5 @@ uint16_t console_test_cell(int row, int col)
     return line_ptr(screen_base + row)[col];
 }
 void console_test_cursor(int* row, int* col) { if (row) *row = crow; if (col) *col = ccol; }
-void console_test_reset() { active = 0; }
+void console_test_reset() { active = 0; attached = 0; }
 #endif

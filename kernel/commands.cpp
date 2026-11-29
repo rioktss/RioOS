@@ -63,6 +63,7 @@
 #include "virtio_net.h"
 #include "netstack.h"
 #include "version.h"
+#include "display_mode.h"
 #include "interrupt.h"
 #include "page_alloc.h"
 #include "fault.h"
@@ -1352,6 +1353,10 @@ static const ManualEntry manual_entries[] =
     {"maps", "show the memory map of a process", "maps <pid>", "regions, permissions, resident pages and fault counters"},
     {"smp", "show CPU topology / run jobs on secondary CPUs", "smp [test]", "lists online CPUs; test offloads a computation to every secondary CPU and verifies it"},
     {"fbinfo", "show framebuffer backend status", "fbinfo", "Reports the framebuffer terminal state (QEMU window runner)"},
+    {"display", "show or switch the display mode (serial / terminal / gui)", "display [status|terminal|gui|serial]", "terminal = text console on the QEMU window, gui = the native RioOS GUI (lock screen, home screen, Phone, Messages, Clock, Settings, Terminal app); serial = draw nothing. The UART shell works in every mode and the GUI Terminal app is this same shell. Hotkeys on a virtio or USB keyboard: Ctrl+Alt+F1 text, Ctrl+Alt+F2 GUI (Ctrl+Shift+F1/F2 as an alternative). Start with run-gui.sh (boot mode through fw_cfg opt/rioos/display)"},
+    {"startgui", "start the native GUI", "startgui", "same as display gui; needs a display (QEMU window with virtio-gpu or ramfb)"},
+    {"stopgui", "leave the GUI, back to the text terminal", "stopgui", "same as display terminal"},
+    {"tz", "time zone of the GUI clock", "tz [+HH:MM | hours | minutes]", "sets the offset from UTC used by the GUI clock and lock screen (the RTC and date stay UTC); run-gui.sh passes the host's offset at boot (fw_cfg opt/rioos/tz). Examples: tz +07:00, tz 7, tz -5, tz 330"},
     {"thread-demo", "exercise voluntary context switching", "thread-demo", "Uses yield only; no preemption (tick keeps running)"},
     {"unset", "remove an environment variable", "unset NAME", "NAME must follow shell identifier rules"},
     {"fds", "list open file descriptors", "fds", "Shows standard streams and currently open descriptors"},
@@ -2616,6 +2621,7 @@ static const HelpSection help_sections[] = {
  "  mem  free  pages  stats  ps  tasks  sched  threads  thread-demo  fds  smp  level  mmu\r\n"
  "  exec <elf>  apps  elf  hello  calc [expr]  syscall <t>  user demo  userdemo\r\n"
  "  log [0-3]  irq [status|on|off|oneshot|selftest] [hz]  fbinfo  selftest  jtest <file>\r\n"
+ "  display [terminal|gui|serial]  startgui  stopgui  tz [offset]     screen mode: text console / native GUI (Ctrl+Alt+F1, F2)\r\n"
  "  poweroff | halt | shutdown   reboot\r\n"},
 {"users", "USERS & SECURITY",
  "  whoami  id  users   su [root|user]  logout  user [password]   (root password: 123)\r\n"
@@ -5244,6 +5250,10 @@ static void execute_command_inner(
     if (str_equal(command, "maps")) { command_maps(argument); return; }
     if (str_equal(command, "smp")) { command_smp_status(argument); return; }
     if (str_equal(command, "fbinfo")) { command_fbinfo(); return; }
+    if (str_equal(command, "display")) { command_display(argument); return; }
+    if (str_equal(command, "startgui")) { command_display("gui"); return; }
+    if (str_equal(command, "stopgui")) { command_display("terminal"); return; }
+    if (str_equal(command, "tz")) { command_tz(argument); return; }
     if (str_equal(command, "fds")) { fd_list(); return; }
     if (str_equal(command, "thread-demo")) { command_thread_demo(); return; }
     if (filters_run_file_command(command, argument)) return;

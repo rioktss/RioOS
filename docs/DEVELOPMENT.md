@@ -73,6 +73,8 @@ tests/diag_host_test.cpp
 tests/sched_host_test.cpp
 tests/env_host_test.cpp
 tests/fd_host_test.cpp
+tests/input_host_test.cpp   (input dispatcher, v1.15.0, sanitizers)
+tests/gui_host_test.cpp     (native GUI: renderer, scaling, assets, gestures, apps, allocation failures; sanitizers)
 ```
 
 These tests do not replace QEMU testing. They make fast subsystem-level regression checks possible.

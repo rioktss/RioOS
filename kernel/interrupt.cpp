@@ -22,6 +22,7 @@
  * SOFTWARE.
  */
 
+#include "display_mode.h"
 #include "thread.h"
 #include "interrupt.h"
 #include "uart.h"
@@ -298,6 +299,7 @@ void interrupt_idle()
        us; otherwise (tick stopped via `irq off`, or IRQs masked) just hint. */
     /* Never sleep: input is polled, so a missing wake-up can't freeze typing. */
     asm volatile("yield" ::: "memory");
+    display_idle();         /* shell thread only: poll input, switch display modes, run one GUI frame (rate limited) */
     /* Let background user tasks run while the shell waits for input. */
     if (thread_user_tasks() > 0) thread_yield();
     smp_idle_wait();        /* several CPUs: sleep until the next tick instead of burning a CPU (no-op otherwise) */

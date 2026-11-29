@@ -215,17 +215,6 @@ static void ff_u64(FfLine& l, uint64_t v)
     l.text[l.len] = 0;
 }
 
-static void ff_hex(FfLine& l, uint64_t v)
-{
-    char tmp[20];
-    int n = 0;
-    if (v == 0) tmp[n++] = '0';
-    while (v > 0 && n < (int)sizeof(tmp)) { tmp[n++] = "0123456789abcdef"[v & 15ULL]; v >>= 4; }
-    ff_str(l, "0x");
-    while (n > 0 && l.len < (int)sizeof(l.text) - 1) l.text[l.len++] = tmp[--n];
-    l.text[l.len] = 0;
-}
-
 static void ff_esc(FfLine& l, const char* code)      /* an SGR sequence such as "1;36", ignored with --plain */
 {
     if (!ff_color) return;
@@ -287,8 +276,12 @@ static void ff_ipv4(FfLine& l, uint32_t ip)
     }
 }
 
-static void ff_cpu_name(FfLine& l)
+} /* namespace */
+
+/* CPU model from MIDR_EL1, also used by the GUI Settings app (gui/core/platform_kernel.cpp) */
+void version_cpu_name(char* out, int len)
 {
+    if (!out || len <= 0) return;
     uint64_t midr = 0;
     asm volatile("mrs %0, midr_el1" : "=r"(midr));
     uint32_t implementer = (uint32_t)((midr >> 24) & 0xFFU);
@@ -321,16 +314,36 @@ static void ff_cpu_name(FfLine& l)
     }
     else if (implementer == 0x61U)
         name = "Apple Silicon";
+    int n = 0;
     if (name)
     {
-        ff_str(l, name);
+        while (name[n] && n < len - 1) { out[n] = name[n]; ++n; }
+        out[n] = 0;
         return;
     }
-    ff_str(l, "ARMv8 (implementer ");
-    ff_hex(l, implementer);
-    ff_str(l, ", part ");
-    ff_hex(l, part);
-    ff_str(l, ")");
+    static const char hex[] = "0123456789abcdef";
+    char tmp[48];
+    const char* pre = "ARMv8 (implementer 0x";
+    int t = 0;
+    while (pre[t]) { tmp[t] = pre[t]; ++t; }
+    for (int sh = 4; sh >= 0; sh -= 4) tmp[t++] = hex[(implementer >> sh) & 15U];
+    const char* mid = ", part 0x";
+    for (int i = 0; mid[i]; ++i) tmp[t++] = mid[i];
+    for (int sh = 8; sh >= 0; sh -= 4) tmp[t++] = hex[(part >> sh) & 15U];
+    tmp[t++] = ')';
+    tmp[t] = 0;
+    for (int i = 0; tmp[i] && n < len - 1; ++i) out[n++] = tmp[i];
+    out[n] = 0;
+}
+
+namespace
+{
+
+static void ff_cpu_name(FfLine& l)
+{
+    char name[48];
+    version_cpu_name(name, (int)sizeof(name));
+    ff_str(l, name);
 }
 
 static int ff_package_count()

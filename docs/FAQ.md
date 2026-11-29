@@ -56,6 +56,10 @@ Documentation, tests, diagrams, reproducibility notes, and bug reports are valua
 
 RioOS is an open-source project by **Rio / rioktss**, developed in Indonesia and published publicly for the broader developer community.
 
+## Does RioOS have a GUI?
+
+Yes, since 1.15.0: a native phone-style GUI written inside the kernel (software renderer, no browser or libraries). Start it with `bash linux/run-gui.sh`; inside the guest `Ctrl+Alt+F1` shows the text terminal and `Ctrl+Alt+F2` the GUI, like virtual consoles on Linux. See [GUI.md](./GUI.md). `run.sh` and `run-terminal.sh` work as before.
+
 ## Where is the repository?
 
 <https://github.com/rioktss/RioOS>

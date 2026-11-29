@@ -22,6 +22,7 @@
  * SOFTWARE.
  */
 
+#include "display_mode.h"
 #include "thread.h"
 #include "fpu.h"
 #include "sched_policy.h"
@@ -575,7 +576,10 @@ void thread_sleep_ms(uint64_t ms)
         /* The boot/shell thread is the idle thread of last resort and must
            stay runnable: wait by yielding instead of sleeping. */
         while (timer_millis() < wake)
+        {
+            display_idle();         /* keep the GUI alive during `sleep` */
             thread_yield();
+        }
 
         return;
     }

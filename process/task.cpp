@@ -22,6 +22,7 @@
  * SOFTWARE.
  */
 
+#include "display_mode.h"
 #include "task.h"
 #include "thread.h"
 #include "smp.h"
@@ -736,6 +737,7 @@ int task_wait_foreground(int pid, int shell_pid)
         }
         if (process_is_stopped(pid)) { result = TASK_STOPPED; break; }
         if (!process_is_child_of(shell_pid, pid) && process_get_state(pid) < 0) { result = -1; break; }
+        display_idle();             /* keep the GUI alive while a foreground program runs */
         thread_yield();
         smp_idle_wait();
     }

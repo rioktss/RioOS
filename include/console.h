@@ -33,6 +33,24 @@
 
 /* Take over the framebuffer; returns 0 on success, -1 if no pixel surface. */
 int console_start();
+/* Start the text model without drawing it (the GUI owns the screen; the Terminal app reads the cells). Works without a
+   display. console_active() is true from here on, so uart_putc() keeps feeding the model. */
+int console_start_headless(int cols, int rows);
+/* Switch between "drawn on the frame buffer" and "model only". Attaching resizes the model to the frame buffer geometry,
+   clears the screen and repaints it; detaching leaves the pixels alone (the GUI paints over them). */
+int console_attach_display();
+void console_detach_display();
+int console_display_attached();
+/* Change the text geometry (cells). The cursor line stays visible; 0 on success. */
+int console_resize(int cols, int rows);
+/* The geometry the console has when it owns the whole frame buffer. */
+void console_fb_geometry(int* cols, int* rows);
+/* Read access for the Terminal app: bumps whenever a cell, the cursor, the geometry or the scroll position changed. */
+uint32_t console_generation();
+/* (attribute << 8 | character) of the cell at a screen position, scrollback applied; blank outside the screen */
+uint16_t console_cell_at(int row, int col);
+/* cursor position; returns 1 when the cursor is shown (visible and not scrolled back) */
+int console_cursor_info(int* row, int* col);
 int console_active();
 void console_putc(char c);
 void console_write(const char* text);

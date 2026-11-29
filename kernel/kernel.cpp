@@ -30,6 +30,7 @@
 #include "process.h"
 #include "timer.h"
 #include "keyboard.h"
+#include "display_mode.h"
 #include "shell.h"
 #include "scheduler.h"
 #include "thread.h"
@@ -183,8 +184,7 @@ uart_puts(
        with the text terminal. Everything printed from here on is mirrored to
        the window; without a display the serial console works unchanged. */
 fb_init();
-if (fb_has_display() && console_start() == 0)
-    uart_puts_serial_only("Console: framebuffer terminal active (mouse wheel / Shift+PageUp scroll).\r\n");
+display_boot();
 timer_set_sched_tick(1);
 interrupt_timer_line_enable();
 timer_start_periodic(100U);
@@ -197,6 +197,9 @@ uart_puts(
     "Type 'help' to get started.\r\n"
     "\r\n"
 );
+
+/* the host may ask for the GUI at boot (QEMU fw_cfg opt/rioos/display, run-gui.sh) */
+display_boot_finish();
 
 shell();
 

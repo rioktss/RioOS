@@ -27,6 +27,7 @@
 #include "uart.h"
 #include "console.h"
 #include "usb.h"
+#include "input.h"
 
 #define V_DEVICE_ID          0x008U
 #define V_DEVICE_FEATURES    0x010U
@@ -74,7 +75,6 @@
 #define INPUT_BTN_TOUCH       330U
 #define INPUT_BTN_GEAR_UP     336U
 #define INPUT_BTN_GEAR_DOWN   337U
-#define WHEEL_LINES_PER_NOTCH 3
 
 struct VirtqDesc { uint64_t addr; uint32_t len; uint16_t flags; uint16_t next; };
 struct VirtqAvail { uint16_t flags; uint16_t idx; uint16_t ring[QUEUE_COUNT]; uint16_t used_event; };
@@ -115,6 +115,7 @@ static VirtqAvail status_avail[INPUT_DEVICE_COUNT] __attribute__((aligned(16), s
 static VirtqUsed status_used[INPUT_DEVICE_COUNT] __attribute__((aligned(16), section(".bss.virtio_input")));
 static uint32_t shift_down = 0;
 static uint32_t ctrl_down = 0;
+static uint32_t alt_down = 0;
 static uint32_t next_device = 0;
 
 static void io_barrier() { asm volatile("dmb osh\n dsb sy" ::: "memory"); }
@@ -330,6 +331,7 @@ static char translate_key(uint16_t code, int shift)
         case 103: return (char)0x80; case 108: return (char)0x81;
         case 105: return (char)0x82; case 106: return (char)0x83;
         case 104: return (char)0x84; case 109: return (char)0x85; /* PgUp / PgDn */
+        case 102: return (char)INPUT_KEY_HOME; case 107: return (char)INPUT_KEY_END; case 111: return (char)INPUT_KEY_DELETE;
         default: return 0;
     }
 }
@@ -355,7 +357,7 @@ static int event_pop(uint32_t i, struct VirtioInputEvent* out)
 void virtio_input_init()
 {
     for (uint32_t i = 0; i < INPUT_DEVICE_COUNT; ++i) devices[i].ready = 0;
-    shift_down = 0; ctrl_down = 0; next_device = 0;
+    shift_down = 0; ctrl_down = 0; alt_down = 0; next_device = 0;
     int found = 0;
     for (uint32_t i = 0; i < INPUT_DEVICE_COUNT; ++i) found += init_one(i);
 
@@ -429,7 +431,19 @@ static int virtio_input_poll_virtio(struct RioInputEvent* event)
             if (raw.type != INPUT_EV_KEY) continue;
             if (raw.code == 42U || raw.code == 54U) { shift_down = raw.value != 0 ? 1U : 0U; continue; }
             if (raw.code == 29U || raw.code == 97U) { ctrl_down = raw.value != 0 ? 1U : 0U; continue; }
+            if (raw.code == 56U || raw.code == 100U) { alt_down = raw.value != 0 ? 1U : 0U; continue; }
             if (raw.value == 0) continue;
+            if ((raw.code == 59U || raw.code == 60U) && raw.value == 1)
+            {
+                /* Ctrl+Alt+F1 / F2 (or Ctrl+Shift+F1 / F2): text console / GUI, like switching virtual terminals */
+                if (ctrl_down && (alt_down || shift_down))
+                {
+                    event->kind = RIO_INPUT_KEY;
+                    event->key = (char)(raw.code == 59U ? INPUT_KEY_VT_TERMINAL : INPUT_KEY_VT_GUI);
+                    return 1;
+                }
+                continue;
+            }
             char key = translate_key(raw.code, shift_down != 0);
             if (key == 0) continue;
             if (ctrl_down && key >= 'a' && key <= 'z') key = (char)(key - 'a' + 1);
@@ -520,23 +534,8 @@ int virtio_input_poll(struct RioInputEvent* event)
 
 int virtio_input_try_get_key(char* key)
 {
+    /* the single dispatcher owns the devices: it routes the wheel to the console (or the GUI) and queues the keys */
     if (!key) return 0;
-    struct RioInputEvent event;
-    for (uint32_t i = 0; i < 32U; ++i)
-    {
-        if (!virtio_input_poll(&event)) return 0;
-        if (event.kind == RIO_INPUT_SCROLL)
-        {
-            /* Mouse wheel / touchpad: positive = wheel up = older output. */
-            console_scroll_lines(event.scroll * WHEEL_LINES_PER_NOTCH);
-            continue;
-        }
-        if (event.kind != RIO_INPUT_KEY) continue;
-        if ((unsigned char)event.key == 0x84U) { console_scroll_pages(1); continue; }
-        if ((unsigned char)event.key == 0x85U) { console_scroll_pages(-1); continue; }
-        console_snap_to_bottom();
-        *key = event.key;
-        return 1;
-    }
-    return 0;
+    input_pump();
+    return input_key_pop(key);
 }
