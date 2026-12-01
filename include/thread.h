@@ -73,6 +73,13 @@ void thread_fp_copy_live_to(int thread);   /* fork: snapshot the live FP/SIMD re
 void thread_fp_reset_live();               /* exec: clear the live FP/SIMD registers */
 void thread_wait_ms(uint64_t ms);  /* sleep (user threads) or yield-wait (shell) */
 void thread_yield();
+/* The shell thread's idle step (display_idle() and the input polls are done by the caller). With yield_first the other tasks get
+   the CPU first. When none is ready (nothing queued, single-CPU scheduling, IRQs unmasked, the periodic tick alive) the CPU sleeps
+   in wfi until the next interrupt: the 100 Hz tick, an earlier sleeping thread's wake-up, or `until_ms` (an absolute timer_millis()
+   time, 0 = none). The decision and the wfi happen with IRQs masked, so a wake-up cannot be lost. Returns 1 when it slept, 0 when
+   it only yielded (the caller just loops again). A caller must not use it where it needs sub-tick polling of hardware that has no
+   interrupt, unless it passes the poll time as `until_ms`. */
+int thread_idle_wait(int yield_first, uint64_t until_ms);
 void thread_sleep_ms(uint64_t ms);
 uint32_t thread_event_gen();                        /* read BEFORE checking the condition a poll loop waits for */
 void thread_event_wait(uint32_t gen, uint64_t ms);  /* sleep up to ms, or until thread_event_notify() (returns at once if one happened since gen) */

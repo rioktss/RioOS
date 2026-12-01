@@ -26,6 +26,7 @@
 #include "uart.h"
 #include "console.h"
 #include "random.h"
+#include "interrupt.h"
 
 #define UART_BASE 0x09000000ULL
 
@@ -185,6 +186,7 @@ char uart_getc()
     {
     }
 
+    interrupt_idle_hold(30);
     return (char)(*UART_DR & 0xFF);
 }
 
@@ -204,6 +206,7 @@ int uart_try_getc()
         return -1;
 
     random_add_event();
+    interrupt_idle_hold(30);        /* more bytes of a paste may follow: keep polling (see interrupt_idle_hold) */
     return (int)(*UART_DR & 0xFFU);
 }
 
@@ -216,6 +219,7 @@ void uart_poll_job_keys(int (*filter)(int))
     {
         int c = (int)(*UART_DR & 0xFFU);
         random_add_event();
+        interrupt_idle_hold(30);
         if (filter && filter(c)) continue;
         unsigned next = (rx_head + 1U) & 255U;
         if (next == rx_tail) break;              /* ring full: stop draining */

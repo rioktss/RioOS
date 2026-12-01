@@ -32,6 +32,10 @@
 #include "process.h"
 #include "memory.h"
 #include "mmu.h"
+#include "interrupt.h"
+
+extern "C" void timer_arm_deadline_ms(uint64_t ms);   /* kernel/timer.cpp: fire at an absolute millisecond time (never later than the tick) */
+uint64_t thread_next_wake_ms();                       /* defined below: earliest wake-up of a sleeping thread, 0 = none */
 
 /* Scheduler core. All state below is protected by the big kernel lock (smp_sched_on) and by masking IRQs on the local CPU, exactly as
    before; the policy itself (queues, priorities, fairness, throttling) lives in sched_policy.cpp where it is unit-tested on the host. */
@@ -561,6 +565,38 @@ void thread_yield()
     irq_restore(flags);
 }
 
+int thread_idle_wait(int yield_first, uint64_t until_ms)
+{
+    if (!initialised) return 0;
+
+    uint64_t flags = irq_save();
+    int shell = (current == &task0);
+    int switched = 0;
+    if (yield_first) switched = schedule(shell ? SCHED_HOW_IDLE_YIELD : SCHED_HOW_YIELD);
+
+    int slept = 0;
+    if (!switched && shell)
+    {
+        if (smp_sched_on)
+        {
+            if (yield_first) smp_window();       /* nothing else to run here: let the other CPUs into the kernel (smp_idle_wait() sleeps) */
+        }
+        else if ((flags & 0x80ULL) == 0 && rq.nr_queued == 0 && interrupt_tick_alive() && !interrupt_idle_held())
+        {
+            /* Nothing is ready and IRQs were on: sleep until the next interrupt. The wake-up time is the earliest of the sleeping
+               threads and the caller's own deadline; the 100 Hz tick bounds it anyway. IRQs are still masked here, so an interrupt
+               that is already pending ends the wfi at once (and is taken by irq_restore below): no wake-up is lost. */
+            uint64_t wake = thread_next_wake_ms();
+            if (until_ms != 0 && (wake == 0 || until_ms < wake)) wake = until_ms;
+            if (wake) timer_arm_deadline_ms(wake);
+            asm volatile("dsb sy\n wfi" ::: "memory");
+            slept = 1;
+        }
+    }
+    irq_restore(flags);
+    return slept;
+}
+
 void thread_sleep_ms(uint64_t ms)
 {
     if (!initialised)
@@ -574,11 +610,11 @@ void thread_sleep_ms(uint64_t ms)
     if (current == &task0)
     {
         /* The boot/shell thread is the idle thread of last resort and must
-           stay runnable: wait by yielding instead of sleeping. */
+           stay runnable: wait by yielding (sleeping in wfi up to `wake` when nothing else is ready) instead of blocking. */
         while (timer_millis() < wake)
         {
             display_idle();         /* keep the GUI alive during `sleep` */
-            thread_yield();
+            (void)thread_idle_wait(1, wake);
         }
 
         return;

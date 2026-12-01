@@ -32,7 +32,7 @@ QEMU: `-device qemu-xhci,id=x -device usb-kbd,bus=x.0 -device usb-tablet,bus=x.0
 - **Robustness**: EP0 max-packet size is read from the device and fixed with Evaluate Context; STALL / transaction errors on EP0 and on interrupt endpoints are recovered (Reset Endpoint + Set TR Dequeue Pointer), an endpoint that keeps failing is given up after 8 errors; PORTSC is written without disturbing PED/PR; 32- and 64-byte xHCI contexts.
 - `usb` shows the device tree (`port 5.2.1` = root port 5 → hub port 2 → hub port 1), vendor:product ids, counters (key events, pointer events, hot-plug adds/removals, transfer errors and recoveries).
 
-Limits: polling only (the shell idle loop calls `usb_poll`; a program that never reads input sees no hot-plug), 8 devices at once (extra ones are counted as "ignored"),
+Limits: polling only (the shell idle loop calls `usb_poll` once per timer tick since 1.15.1, when the idle CPU sleeps in `wfi`; a program that never reads input sees no hot-plug), 8 devices at once (extra ones are counted as "ignored"),
 2 HID interfaces per device, no isochronous/bulk transfers (so no USB storage/audio/network; such devices are enumerated and listed as `(other)`).
 Tested only against QEMU's xHCI: SuperSpeed *devices* enumerate (QEMU's `usb-storage` does), but QEMU has no SuperSpeed hub or SuperSpeed HID device, so the SuperSpeed hub path
 (SET_HUB_DEPTH, 0x2A descriptor) follows the specification and is **untested**, as is everything on real hardware (no real xHCI board was available).

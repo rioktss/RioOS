@@ -202,7 +202,7 @@ version, bounds of every table, 32-bit checksum); a damaged blob is rejected wit
 | Boot stack | 64 KB (was 16 KB); measured peak with the GUI running: 7.9 KB |
 | Frame time under QEMU TCG (2 shared host cores) | `display status` after opening/closing apps: 3743 frames, 1362 of them animating, slowest frame 80 ms; static screens present nothing |
 | Kernel image growth | about 1.9 MB (asset blob) + GUI code |
-| Idle CPU | a static screen does no drawing (`gui_frame()` only checks events and the clock). The kernel's idle loop itself polls its input devices with `yield` and never sleeps (unchanged since before 1.15, by design: input is polled), so QEMU shows about 100 % of one host core in every mode, `serial` included |
+| Idle CPU | a static screen does no drawing (`gui_frame()` only checks events and the clock). Since 1.15.1 the shell thread sleeps in `wfi` between ticks when nothing else is ready (see [ARCHITECTURE.md](./ARCHITECTURE.md), *Idle*): QEMU shows about 1-2 % of one host core on the lock and home screens and in the text modes, about 4 % with the stopwatch running (it redraws every frame). Before 1.15.1 the idle loop polled with `yield` and QEMU showed 100 % of a core in every mode, `serial` included. The GUI is polled once per tick, so frames come at up to ~100 per second |
 
 ## 7. Files
 
@@ -215,7 +215,7 @@ Changed (minimal edits, no file deleted): `drivers/console.cpp` + `include/conso
 `drivers/virtio_input.cpp` + `drivers/usb.cpp` (hotkeys, Delete/Home/End codes, single reader), `drivers/keyboard.cpp` + `include/keyboard.h`
 (dispatcher, `keyboard_inject`), `kernel/kernel.cpp` (display init), `kernel/interrupt.cpp`, `process/thread.cpp`, `process/task.cpp`
 (idle hooks), `boot/boot.S` (stack), `kernel/commands.cpp` + `kernel/shell.cpp` (`display`, `startgui`, `stopgui`, `tz`, help),
-`kernel/version.cpp` + `include/version.h` (1.15.0), `linux/build.sh` (module list, host tests), `tests/qemu_regression.py`,
+`kernel/version.cpp` + `include/version.h` (1.15.0, 1.15.1 for the idle change), `linux/build.sh` (module list, host tests), `tests/qemu_regression.py`,
 `tests/console_host_test.cpp`, docs. Existing scripts `run.sh` and `run-terminal.sh` are unchanged in behaviour.
 
 ## 8. Build

@@ -344,6 +344,32 @@ The generic timer runs as a 100 Hz periodic system tick from boot; EL0 is entere
 Timer IRQ preempts EL0; every task (process main thread or user thread) owns a 32 KiB kernel stack and is switched by `thread.cpp` under the big kernel lock; `process/sched_policy.cpp` implements the real-time/fair/idle classes (host-testable) and `process/scheduler.cpp` the per-CPU run queues with affinity and IPI kicks. See [MULTITASKING.md](./MULTITASKING.md).
 
 
+## Idle: wfi instead of polling (v1.15.1)
+
+Input (virtio-input, USB, UART), the GUI and the network are polled, not interrupt driven, and until 1.15.0 the shell thread polled them in a
+`yield` loop, so QEMU used 100 % of a host core even at an empty prompt. `thread_idle_wait(yield_first, until_ms)` (`process/thread.cpp`) is now the one
+idle step of the shell thread's wait loops (`interrupt_idle()` at the prompt and in `keyboard_getc`, the foreground-program wait, `sleep`, a
+script `read`, password prompts, the shell-side `thread_sleep_ms`):
+
+1. other tasks come first (`schedule(SCHED_HOW_IDLE_YIELD)`);
+2. if nothing was switched to, the run queue is empty, the scheduler is single-CPU, IRQs were on and `interrupt_tick_alive()` (periodic timer at
+   50 Hz or more, its GIC line enabled) holds, the CPU sleeps in `wfi` **with IRQs still masked** (a pending interrupt ends `wfi` at once and
+   is taken afterwards, so no wake-up is lost). The timer is first armed for the earliest of the next sleeping thread, the caller's own deadline
+   and the 100 Hz tick, so a user thread's 1 ms sleep or `sleep 2` still ends on time;
+3. in every other state (SMP: `smp_idle_wait()` already sleeps; `irq off`, `irq stagec 1`, one-shot timer, masked IRQs) it falls back to the old polling,
+   so an experiment with the tick can never hang or slow the shell.
+
+Input hold-off: the UART hands a pasted line to the guest one byte at a time (the next byte arrives only after the previous one was read), so
+sleeping a tick after every byte would make a paste cost 10 ms per character. Every byte read from the UART therefore calls `interrupt_idle_hold(30)`;
+while that hold is active `thread_idle_wait()` does not sleep and the console poll throttle below does not engage, i.e. the kernel polls at full speed
+for 30 ms after the last byte and goes back to `wfi` after that (a 150-character paste takes 0.1 s, as before).
+
+Consequences: polled devices are looked at once per tick, i.e. at most 10 ms late; the GUI runs at up to ~100 frames per second; busy
+tasks never lose CPU to the sleeping shell (it sleeps only when the run queue is empty). A user program that polls the console with empty `read`s in a
+loop (`nano`, `calc`) is throttled by `console_poll_throttle()` in `kernel/syscall.cpp`: after 16 empty reads in a row (and 30 ms without UART input) every further one sleeps 4 ms.
+Code that spins for a polled device inside a command (network waits, `ping`, DHCP) is unchanged on purpose: it needs sub-tick polling and runs
+only while the command does.
+
 ## Native GUI and display modes (v1.15.0)
 
 The QEMU window can show either the text console or a **native phone-style GUI** that is part of the kernel (`gui/`, freestanding C++17,

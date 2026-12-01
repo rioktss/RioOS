@@ -26,8 +26,8 @@
 #define MYKERNEL_VERSION_H
 #define MYKERNEL_VERSION_MAJOR 1
 #define MYKERNEL_VERSION_MINOR 15
-#define MYKERNEL_VERSION_PATCH 0
-#define MYKERNEL_VERSION_STRING "1.15.0"
+#define MYKERNEL_VERSION_PATCH 1
+#define MYKERNEL_VERSION_STRING "1.15.1"
 
 void command_version();
 void command_fastfetch(const char* argument);

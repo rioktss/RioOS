@@ -26,6 +26,7 @@
 #include "fs.h"
 #include "uart.h"
 #include "keyboard.h"
+#include "interrupt.h"
 #include "string.h"
 
 #include "sha256.h"
@@ -219,7 +220,7 @@ static int security_get_char()
         if (keyboard_has_data())
             return (int)(unsigned char)keyboard_getc();
 
-        asm volatile("yield");
+        interrupt_idle();       /* wfi until the next tick (and keep the GUI alive) instead of spinning at a password prompt */
     }
 }
 

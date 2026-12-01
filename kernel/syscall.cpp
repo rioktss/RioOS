@@ -29,6 +29,7 @@
 #include "uart.h"
 #include "keyboard.h"
 #include "timer.h"
+#include "interrupt.h"
 #include "memory.h"
 #include "scheduler.h"
 #include "user.h"
@@ -148,6 +149,31 @@ static int block_step(int from_user)
     thread_event_wait(thread_event_gen(), 1);
     (void)select_fd_owner(from_user);
     return 0;
+}
+#endif
+
+#ifndef HOST_TEST
+/* A program that polls the console with empty reads over and over (nano, calc: `read; yield; read; ...`) keeps the CPU at 100 % in user
+   space even though nothing is happening. After 16 empty reads in a row (each less than 50 ms after the previous one, same process)
+   every further empty read sleeps 4 ms (250 polls a second), which lets the kernel idle (wfi) between polls at the cost of at most 4 ms of
+   key latency (a 1 ms sleep still cost ~20 % of a host core: every poll is a system call, an input poll and a reschedule). A read
+   that returns data, a pause longer than 50 ms or another process starts the count again, so a program that reads a key now and then
+   between real work is never slowed. */
+static void console_poll_throttle(int pid, int got_data)
+{
+    static int last_pid = -2;
+    static uint32_t streak = 0;
+    static uint64_t last_ms = 0;
+    uint64_t now = timer_millis();
+    if (got_data || pid != last_pid || now - last_ms > 50ULL) streak = 0;
+    last_pid = pid;
+    last_ms = now;
+    if (got_data) return;
+    if (++streak > 16U && !interrupt_idle_held())
+    {
+        thread_wait_ms(4);
+        last_ms = timer_millis();
+    }
 }
 #endif
 
@@ -427,6 +453,9 @@ static void syscall_dispatch_inner(ExceptionFrame* frame, int from_user)
 #endif
                 buf[got++] = input_char;
             }
+#ifndef HOST_TEST
+            if (from_user && user_current_pid() >= 0) console_poll_throttle(user_current_pid(), got != 0);
+#endif
             result = got;
             break;
         }

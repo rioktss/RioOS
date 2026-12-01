@@ -50,6 +50,13 @@ void interrupt_get_stats(InterruptStats* out);
 int interrupt_cpu_irq_enabled();
 /* Low-power wait for the next event (wfi when the periodic tick is running). */
 void interrupt_idle();
+/* 1 when sleeping in wfi is safe: the periodic timer runs at 50 Hz or more and its PPI is enabled at the GIC (so a stopped or
+   slowed tick from `irq` experiments can never leave the CPU asleep for good or make the shell sluggish). */
+int interrupt_tick_alive();
+/* Input just arrived: keep polling instead of sleeping for `ms` more milliseconds. The UART delivers a pasted line one byte at a time
+   (the next byte only after the guest read the previous one), so sleeping a tick after each byte would make a paste 10 ms per character. */
+void interrupt_idle_hold(uint32_t ms);
+int interrupt_idle_held();      /* 1 while such a hold is active */
 
 /* Unmask/mask only the timer PPI at the GIC distributor (CPU I-bit is
    controlled separately by interrupt_enable()/interrupt_disable()). */

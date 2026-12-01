@@ -181,6 +181,15 @@ Not implemented: secondary CPU release, per-CPU stacks/state, interrupt routing 
 - Remaining architectural limits: big kernel lock, <= 8 CPUs, 128 MiB RAM, QEMU-only testing. Details: [MULTITASKING.md](./MULTITASKING.md).
 
 
+## Idle with wfi (v1.15.1)
+
+- The shell thread sleeps in `wfi` when nothing is ready (single CPU): idle QEMU uses ~1-2 % of a host core instead of 100 % in `serial`, `terminal` and `gui`
+  mode; polled devices are served once per 100 Hz tick or at the next sleeper's deadline. Details: [ARCHITECTURE.md](./ARCHITECTURE.md), *Idle*.
+- Tests: `tests/qemu_idle.py` (host CPU of the QEMU process per mode and per wait, command latency, `sleep` accuracy, background tasks, `irq off` /
+  `irq stagec 1`, GUI frame rate), chained into `qemu_regression.py` (skip with `RIOOS_SKIP_IDLETESTS=1`).
+- Not done: interrupt-driven input (virtio-input / UART / USB IRQs) so that the wake-up is event-driven instead of tick-driven; busy-wait loops inside
+  network commands still spin while the command runs.
+
 ## Native GUI and display modes (v1.15.0)
 
 - New native GUI (`gui/`): freestanding C++17 port of the RioOS V3 web prototype - loading, lock and home screens, control centre,

@@ -60,6 +60,12 @@ RioOS is an open-source project by **Rio / rioktss**, developed in Indonesia and
 
 Yes, since 1.15.0: a native phone-style GUI written inside the kernel (software renderer, no browser or libraries). Start it with `bash linux/run-gui.sh`; inside the guest `Ctrl+Alt+F1` shows the text terminal and `Ctrl+Alt+F2` the GUI, like virtual consoles on Linux. See [GUI.md](./GUI.md). `run.sh` and `run-terminal.sh` work as before.
 
+## Does QEMU keep a CPU core busy while RioOS is idle?
+
+Not since 1.15.1. Earlier versions polled their input devices in a loop and QEMU showed 100 % of one host core even at an empty prompt (in every mode, `serial` included).
+Now the kernel sleeps in `wfi` whenever nothing is ready and wakes on the 100 Hz timer (or earlier, for a sleeping program), so an idle guest costs about 1-2 % of a core.
+A program that is really computing (`spin`) still uses 100 %, as it should. Details: [ARCHITECTURE.md](./ARCHITECTURE.md), *Idle*.
+
 ## Where is the repository?
 
 <https://github.com/rioktss/RioOS>

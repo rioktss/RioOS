@@ -738,7 +738,7 @@ int task_wait_foreground(int pid, int shell_pid)
         if (process_is_stopped(pid)) { result = TASK_STOPPED; break; }
         if (!process_is_child_of(shell_pid, pid) && process_get_state(pid) < 0) { result = -1; break; }
         display_idle();             /* keep the GUI alive while a foreground program runs */
-        thread_yield();
+        (void)thread_idle_wait(1, 0);   /* the program first; when it is blocked, sleep until the next tick / its wake-up instead of spinning */
         smp_idle_wait();
     }
     fg_job_pid = -1;

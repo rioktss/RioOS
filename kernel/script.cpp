@@ -331,7 +331,7 @@ int script_handle_simple(char* line)
         for (;;)
         {
             int c = uart_try_getc();
-            if (c < 0) { thread_yield(); asm volatile("wfi"); continue; }
+            if (c < 0) { (void)thread_idle_wait(1, 0); continue; }
             if (c == '\r' || c == '\n') { uart_puts("\r\n"); break; }
             if (c == 3) { g_status = 130; uart_puts("^C\r\n"); return 1; }
             if ((c == 127 || c == 8) && tn > 0) { --tn; uart_puts("\b \b"); continue; }

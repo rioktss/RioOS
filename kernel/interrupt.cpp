@@ -293,15 +293,33 @@ void interrupt_get_stats(InterruptStats* out)
     out->max_depth = irq_max_depth;
 }
 
+int interrupt_tick_alive()
+{
+    /* >= 50 Hz: input/USB/GUI polling stays at most 20 ms late (`irq stagec 1` leaves a 1 Hz tick, which must not slow the shell to 1 s). */
+    return timer_mode() == TIMER_MODE_PERIODIC && timer_current_hz() >= 50U && (*GICD_ISENABLER0_REG & (1U << TIMER_IRQ)) != 0U;
+}
+
+static volatile uint64_t g_idle_hold_until_ms;
+
+void interrupt_idle_hold(uint32_t ms)
+{
+    uint64_t t = timer_millis() + ms;
+    if (t > g_idle_hold_until_ms) g_idle_hold_until_ms = t;
+}
+
+int interrupt_idle_held()
+{
+    return timer_millis() < g_idle_hold_until_ms;
+}
+
 void interrupt_idle()
 {
-    /* Sleep until the next tick when the 100 Hz timer is guaranteed to wake
-       us; otherwise (tick stopped via `irq off`, or IRQs masked) just hint. */
-    /* Never sleep: input is polled, so a missing wake-up can't freeze typing. */
     asm volatile("yield" ::: "memory");
     display_idle();         /* shell thread only: poll input, switch display modes, run one GUI frame (rate limited) */
-    /* Let background user tasks run while the shell waits for input. */
-    if (thread_user_tasks() > 0) thread_yield();
+    /* Other tasks first. When none is ready the CPU sleeps in wfi until the next interrupt (the 100 Hz tick, or the next sleeping
+       thread's wake-up) instead of spinning: input, USB and the GUI are polled once per tick, i.e. at most 10 ms late. Without the
+       tick (`irq` experiments) or with IRQs masked it falls back to plain polling. With several CPUs smp_idle_wait() does the sleeping. */
+    (void)thread_idle_wait(thread_user_tasks() > 0, 0);
     smp_idle_wait();        /* several CPUs: sleep until the next tick instead of burning a CPU (no-op otherwise) */
 }
 
