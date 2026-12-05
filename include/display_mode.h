@@ -64,6 +64,9 @@ const char* display_error();
    requested switches and runs one GUI frame. Does nothing on other threads and in serial-only mode. */
 void display_idle();
 
+/* the same step for loops that are not idle waits (a long listing, network polls): runs through pump_hook_run() (idle_hook.h) */
+void display_pump();
+
 /* time zone used by the GUI clock, minutes east of UTC (fw_cfg opt/rioos/tz or the `tz` command) */
 int display_tz_minutes();
 void display_set_tz_minutes(int minutes);
@@ -76,6 +79,7 @@ struct DisplayStats
 {
     uint32_t switches, frames, busy_frames;
     uint32_t last_frame_ms, max_frame_ms;
+    uint32_t max_gap_ms;        /* longest time between two GUI frames since the last reset (a command that never pumps shows up here) */
 };
 void display_get_stats(DisplayStats* out);
 

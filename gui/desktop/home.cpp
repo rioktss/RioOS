@@ -34,15 +34,16 @@
 namespace gui {
 
 const IconDef k_icons[NUM_ICONS] = {
-    {-1, 0xFF9500u, "C", &app_placeholder_calc, "Calc"},
-    {-1, 0xFF2D55u, "M", &app_placeholder_music, "Music"},
-    {-1, 0x34C759u, "G", &app_placeholder_gallery, "Gallery"},
-    {-1, 0x007AFFu, "S", &app_placeholder_setting, "Setting"},
-    {-1, 0x1C1C1Eu, ">_", &app_terminal, "Terminal"},
-    {IMG_APP_PHONE, 0, 0, &app_phone, "Phone"},
-    {IMG_APP_MESSAGES, 0, 0, &app_messages, "Messages"},
-    {IMG_APP_CLOCK, 0, 0, &app_clock, "clock"},
-    {IMG_APP_SETTINGS, 0, 0, &app_settings, "setting"},
+    {-1, 0xFF9500u, "C", &app_placeholder_calc, "Calc", 0},
+    {-1, 0xFF2D55u, "M", &app_placeholder_music, "Music", 0},
+    {-1, 0x34C759u, "G", &app_placeholder_gallery, "Gallery", 0},
+    {-1, 0x007AFFu, "S", &app_placeholder_setting, "Setting", 0},
+    {-1, 0x1C1C1Eu, ">_", &app_terminal, "Terminal", 0},
+    {-1, 0x1A73E8u, 0, &app_files, "Files", I_FOLDER_32 + 1},
+    {IMG_APP_PHONE, 0, 0, &app_phone, "Phone", 0},
+    {IMG_APP_MESSAGES, 0, 0, &app_messages, "Messages", 0},
+    {IMG_APP_CLOCK, 0, 0, &app_clock, "clock", 0},
+    {IMG_APP_SETTINGS, 0, 0, &app_settings, "setting", 0},
 };
 
 namespace
@@ -75,7 +76,79 @@ Rect icon_box_q6(int idx)
     return r;
 }
 
+namespace
+{
+/* An icon at rest (full size, opaque, the same sub pixel place as the last frames) is a small premultiplied sprite that is blitted:
+   scaling a 192 px picture or filling a rounded tile pixel by pixel every frame was most of what a home screen swipe cost. The first
+   draw with a new place is direct, the second builds the sprite (so an animation never pays for one). */
+struct IconSprite
+{
+    Surface s;
+    int fx, fy, valid;            /* the sub pixel place (Q6 fraction) the sprite was drawn for */
+    int pfx, pfy, pvalid;         /* the place of the last direct draw */
+};
+IconSprite g_isp[NUM_ICONS];
+ShadowSprite g_dock_shadow;
+unsigned g_icon_hits;
+
+void draw_home_icon_direct(Surface& d, const Rect& clip, int idx, int x, int y, int scale_q16, int opacity255);
+}   // namespace
+
+void home_cache_free()
+{
+    for (int i = 0; i < NUM_ICONS; ++i)
+    {
+        surface_free(&g_isp[i].s);
+        g_isp[i].valid = g_isp[i].pvalid = 0;
+    }
+}
+
+unsigned home_icon_sprite_hits() { return g_icon_hits; }
+
 void draw_home_icon(Surface& d, const Rect& clip, int idx, int x, int y, int scale_q16, int opacity255)
+{
+    if (opacity255 <= 0) return;
+    if (idx >= 0 && idx < NUM_ICONS && scale_q16 == Q16_ONE && opacity255 == 255)
+    {
+        IconSprite& sp = g_isp[idx];
+        int fx = x & 63, fy = y & 63;
+        int ix = (x - fx) / 64, iy = (y - fy) / 64;
+        if (sp.valid && sp.fx == fx && sp.fy == fy)
+        {
+            ++g_icon_hits;
+            blit_surface(d, ix, iy, sp.s, surface_bounds(sp.s), 255, &clip);
+            return;
+        }
+        if (sp.pvalid && sp.pfx == fx && sp.pfy == fy)
+        {
+            surface_free(&sp.s);
+            sp.valid = 0;
+            sp.s = surface_alloc(q6_ceil(fx + C6(55)) + 1, q6_ceil(fy + C6(55)) + 1);
+            if (sp.s.px)
+            {
+                surface_clear(sp.s, 0);
+                Rect all = surface_bounds(sp.s);
+                draw_home_icon_direct(sp.s, all, idx, fx, fy, Q16_ONE, 255);
+                sp.fx = fx;
+                sp.fy = fy;
+                sp.valid = 1;
+                blit_surface(d, ix, iy, sp.s, all, 255, &clip);
+                return;
+            }
+        }
+        else
+        {
+            sp.pfx = fx;
+            sp.pfy = fy;
+            sp.pvalid = 1;
+        }
+    }
+    draw_home_icon_direct(d, clip, idx, x, y, scale_q16, opacity255);
+}
+
+namespace
+{
+void draw_home_icon_direct(Surface& d, const Rect& clip, int idx, int x, int y, int scale_q16, int opacity255)
 {
     if (opacity255 <= 0) return;
     const IconDef& ic = k_icons[idx];
@@ -94,13 +167,19 @@ void draw_home_icon(Surface& d, const Rect& clip, int idx, int x, int y, int sca
     Color c = rgb((ic.tile >> 16) & 255, (ic.tile >> 8) & 255, ic.tile & 255);
     if (opacity255 < 255) c = color_scale(c, (uint32_t)opacity255);
     fill_rrect(d, x, y, sw, sw, r, r, paint_solid(c), &clip);
-    if (scale_q16 > 40000 && ic.letter)
+    if (scale_q16 > 40000 && ic.glyph1)
+    {
+        Color gc = opacity255 < 255 ? color_scale(rgb(255, 255, 255), (uint32_t)opacity255) : rgb(255, 255, 255);
+        ui_icon_center(d, &clip, ic.glyph1 - 1, x + sw / 2, y + sw / 2, gc);
+    }
+    else if (scale_q16 > 40000 && ic.letter)
     {
         int lh = ui_line_height(F400_16, FF_ROBOTO);
         Color tc = opacity255 < 255 ? color_scale(rgb(255, 255, 255), (uint32_t)opacity255) : rgb(255, 255, 255);
         ui_text_center(d, &clip, F400_16, FF_ROBOTO, x, sw, y + (sw - lh) / 2, lh, ic.letter, tc, 0);
     }
 }
+}   // namespace
 
 void draw_home_grid(Surface& d, const Rect& clip, const Scene& sc)
 {
@@ -124,7 +203,8 @@ void draw_dock(Surface& d, const Rect& clip, const Scene& sc)
     int w = (int)(((long long)fw * ds) >> 16), h = (int)(((long long)fh * ds) >> 16), r = (int)(((long long)fr * ds) >> 16);
     int x = cx - w / 2, y = cy - h / 2;
     uint32_t m = (uint32_t)op;
-    ui_shadow(d, &clip, x, y, w, h, r, 0, (int)(((long long)C6(8) * ds) >> 16), (int)(((long long)C6(32) * ds) >> 16), color_scale(rgbp(0, 0, 0, 15), m));
+    shadow_rrect_outside_cached(g_dock_shadow, d, x, y, w, h, r, r, 0, (int)(((long long)C6(8) * ds) >> 16),
+                                (int)(((long long)C6(32) * ds) >> 16) / 2, color_scale(rgbp(0, 0, 0, 15), m), &clip);
     ui_fill(d, &clip, x, y, w, h, r, color_scale(rgbp(255, 255, 255, 20), m));
     ui_border(d, &clip, x, y, w, h, r, C6(1), color_scale(rgbp(255, 255, 255, 30), m));
     for (int i = DOCK_FIRST; i < NUM_ICONS; ++i)

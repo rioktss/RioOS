@@ -48,6 +48,7 @@ struct InterruptStats
 
 void interrupt_get_stats(InterruptStats* out);
 int interrupt_cpu_irq_enabled();
+int interrupt_in_irq();                 /* non-zero while an interrupt handler runs (the GUI pump must not run there) */
 /* Low-power wait for the next event (wfi when the periodic tick is running). */
 void interrupt_idle();
 /* 1 when sleeping in wfi is safe: the periodic timer runs at 50 Hz or more and its PPI is enabled at the GIC (so a stopped or

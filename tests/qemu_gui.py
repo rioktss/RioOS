@@ -24,7 +24,7 @@
 """RioOS native GUI on QEMU: boot modes, mode switching (shell commands + Ctrl+Alt+F1/F2), input through the single
 dispatcher (virtio and USB), every screen and app, the Terminal app on top of the real shell, fallbacks (ramfb, no display).
 Screenshots (PNG) are written to $GUI_SHOTS (default: a temp dir, printed at the end) so they can be looked at.
-usage: python3 tests/qemu_gui.py [session ...]     sessions: gui apps modes terminal fallback usb
+usage: python3 tests/qemu_gui.py [session ...]     sessions: gui apps modes terminal fallback usb osk files
 Prints PASS/FAIL lines and a final 'gui: N checks, M failed' line (exit 1 on any FAIL)."""
 import os, re, sys, tempfile, time
 
@@ -32,7 +32,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from qemu_gui_lib import Guest, find_qemu, have_user_net, read_ppm  # noqa: E402
 import subprocess  # noqa: E402
 
-ONLY = [a for a in sys.argv[1:] if a in ("gui", "apps", "modes", "terminal", "fallback", "usb")]
+ONLY = [a for a in sys.argv[1:] if a in ("gui", "apps", "modes", "terminal", "fallback", "usb", "osk", "files")]
 SHOTS = os.environ.get("GUI_SHOTS") or tempfile.mkdtemp(prefix="rioos-gui-shots-")
 os.makedirs(SHOTS, exist_ok=True)
 fails = 0
@@ -41,6 +41,7 @@ total = 0
 VX0, VX1 = 256, 768            # the 512 x 768 viewport inside the 1024 x 768 frame buffer
 DOCK = {"phone": (411, 725), "messages": (478, 725), "clock": (545, 725), "settings": (612, 725)}
 TERMINAL_ICON = (339, 455)
+FILES_ICON = (454, 455)
 
 
 def ok(name, cond, detail=""):
@@ -336,7 +337,7 @@ def session_modes():
         out = g.type("help system", 1.5)
         ok("help system lists display", "display [terminal|gui|serial]" in out, out[-200:])
         out = g.type("version", 1.0)
-        ok("version 1.15.1", "1.15.1" in out)
+        ok("version 1.17.0", "1.17.0" in out)
         # many switches in a row: no leak / crash
         for _ in range(4):
             g.type("startgui", 2.0); g.type("stopgui", 1.5)
@@ -418,8 +419,207 @@ def session_usb():
         g.close()
 
 
+def osk_pos():
+    """centres (frame buffer pixels) of the keys of the letter page of the on-screen keyboard: the same arithmetic as
+    gui/components/osk.cpp (rows of 44 px, 6 px gaps, 4 px margins, panel above the navigation strip at y = 744)"""
+    def row(y, specs):
+        total = sum(w for w, _ in specs); keys = sum(1 for _, k in specs if k is not None)
+        avail = 504 - (keys - 1) * 6; acc = 0; placed = 0; out = {}
+        for w, k in specs:
+            c0 = avail * acc // total; acc += w; c1 = avail * acc // total
+            if k is None: continue
+            x = 4 + c0 + placed * 6
+            out[k] = (VX0 + x + (c1 - c0) // 2, y); placed += 1
+        return out
+    pos = {}
+    pos.update(row(566, [(10, c) for c in "qwertyuiop"]))
+    pos.update(row(616, [(5, None)] + [(10, c) for c in "asdfghjkl"] + [(5, None)]))
+    pos.update(row(666, [(15, "shift")] + [(10, c) for c in "zxcvbnm"] + [(15, "back")]))
+    pos.update(row(716, [(15, "?123"), (10, ","), (50, " "), (10, "."), (15, "enter")]))
+    pos["handle"] = (512, 528)                    # the terminal variant has an extra row: its handle is at y = 488
+    pos["handle_term"] = (512, 488)
+    return pos
+
+
+OSK = osk_pos()
+
+
+def osk_type(g, text):
+    for ch in text: g.tap(*OSK[ch]); time.sleep(0.08)
+
+
+def session_osk():
+    print("== osk: on-screen keyboard on the real kernel (Terminal, Settings, Messages), typed with taps only")
+    g = boot("gui")
+    try:
+        time.sleep(2.0)
+        unlock(g)
+        g.tap(*TERMINAL_ICON); time.sleep(2.2)
+        t0 = Shot(g, "70_terminal_nokb")
+        g.tap(512, 300); time.sleep(1.2)                       # a tap on the window brings the keyboard up
+        t1 = Shot(g, "71_terminal_osk")
+        ok("osk: the keyboard slides up when the terminal is touched", t1.differs(t0, VX0, 480, VX1, 744) > 6000)
+        pr, pg, pb = t1.avg(VX0 + 6, 540, VX0 + 10, 548)
+        ok("osk: panel colour", 20 < pr < 60 and 20 < pg < 60 and 20 < pb < 60, str((pr, pg, pb)))
+        ok("osk: key labels are bright", t1.bright(VX0, 548, VX1, 740, 200) > 800)
+        ok("osk: letterbox stays black", t1.nonblack(0, 0, VX0, 768) == 0)
+        osk_type(g, "echo osktap"); g.tap(*OSK["enter"]); time.sleep(1.5); g.read(0.5)
+        ok("osk: taps typed a command that ran in the shell", g.log.count("osktap") >= 2, g.log[-300:])
+        osk_type(g, "echo zzq"); g.tap(*OSK["back"]); time.sleep(0.2); osk_type(g, "w")
+        g.tap(*OSK["shift"]); time.sleep(0.1)
+        g.tap(*OSK["a"]); time.sleep(0.1)                       # shift + a = capital A
+        g.tap(*OSK["enter"]); time.sleep(1.5); g.read(0.5)
+        ok("osk: backspace and shift work", "zzwA" in g.log, g.log[-300:])
+        g.tap(*OSK["handle_term"]); time.sleep(1.0)
+        t2 = Shot(g, "72_terminal_osk_hidden")
+        ok("osk: the handle hides the keyboard", t2.differs(t1, VX0, 480, VX1, 744) > 6000 and t2.differs(t0, VX0, 480, VX1, 744) < 2500)
+        go_home(g)
+        # Settings: search field
+        open_dock(g, "settings")
+        g.tap(512, 59); time.sleep(1.2)
+        s1 = Shot(g, "73_settings_osk")
+        ok("osk: Settings search field raises the keyboard", s1.bright(VX0, 548, VX1, 740, 200) > 800)
+        osk_type(g, "layar"); time.sleep(0.8)
+        s2 = Shot(g, "74_settings_search")
+        ok("osk: typing filters the Settings list", s2.differs(s1, VX0, 90, VX1, 500) > 300)
+        go_home(g)
+        # Messages: the window pans up so that the message field stays visible
+        open_dock(g, "messages")
+        g.tap(512, 121); time.sleep(1.3)                        # the first conversation
+        mb = Shot(g, "75a_messages_chat")
+        g.tap(456, 735); time.sleep(1.3)                        # the message field
+        m1 = Shot(g, "75_messages_osk")
+        bar = m1.count(VX0 + 20, 380, VX0 + 330, 520, lambda r, g_, b: abs(r - 0x22) < 8 and abs(g_ - 0x25) < 8 and abs(b - 0x27) < 8)
+        ok("osk: Messages input bar is panned above the keyboard", bar > 1500, str(bar))
+        osk_type(g, "oke"); time.sleep(0.5)
+        m1b = Shot(g, "75b_messages_typed")
+        ok("osk: the typed text shows in the message field", m1b.differs(m1, VX0 + 20, 470, VX1 - 100, 512) > 12)
+        g.tap(*OSK["enter"]); time.sleep(1.0)
+        g.tap(*OSK["handle"]); time.sleep(1.5)                  # the window comes back down: the new bubble is visible
+        m2 = Shot(g, "76_messages_sent")
+        accent = lambda sh: sh.count(VX0 + 100, 90, VX1, 700, lambda r, g_, b: abs(r - 0xA8) < 10 and abs(g_ - 0xC7) < 10 and abs(b - 0xFA) < 10)
+        ok("osk: a message typed with taps is sent", accent(m2) > accent(mb) + 300, "%d vs %d" % (accent(m2), accent(mb)))
+        go_home(g)
+        st = status(g)
+        ok("osk: GUI still running", "GUI          : running" in st, st[-300:])
+        m = re.search(r"peak (\d+) of (\d+)", st)
+        ok("osk: stack peak below half", bool(m) and int(m.group(1)) < int(m.group(2)) // 2, st[-200:])
+        ok("osk: no dropped keys", "dropped keys 0" in st, st[-300:])
+    finally:
+        g.close()
+
+
+def session_files():
+    print("== files: the Files app on the real VFS (browse, open, rename, create, delete, permissions)")
+    g = boot("gui")
+    try:
+        time.sleep(2.0)
+        for c in ("mkdir /tmp/0gt", "write /tmp/0gt/hello.txt Halo-dari-Files", "mkdir /tmp/0gt/sub", "write /tmp/0gt/sub/in.txt isi",
+                  "ln -s /tmp/0gt/sub /tmp/0gt/link", "write /tmp/0gt/.hid x"):
+            g.type(c, 0.8)
+        unlock(g)
+        home = Shot(g, "60_home_files_icon")
+        ok("files: icon on the home screen (blue tile with a folder)", home.count(440, 440, 470, 470, lambda r, g_, b: b > 180 and r < 80) > 150, str(home.avg(440, 440, 470, 470)))
+        g.tap(*FILES_ICON); time.sleep(2.4)
+        r0 = Shot(g, "61_files_root")
+        ok("files: app opens", r0.differs(home, VX0, 0, VX1, 768) > 20000)
+        ok("files: letterbox stays black", r0.nonblack(0, 0, VX0, 768) == 0)
+        ok("files: storage card is drawn", r0.count(VX0 + 40, 50, VX1 - 10, 110, lambda r, g_, b: b > 200 and r > 140) > 40)
+        ok("files: folder names are drawn", r0.bright(VX0 + 60, 120, VX0 + 300, 420, 180) > 150)
+        # root -> tmp -> 0gt  (rows: bin etc home storage tmp var; in /tmp the digit sorts first)
+        g.tap(512, 332); time.sleep(1.0)
+        g.tap(512, 70); time.sleep(1.0)
+        r1 = Shot(g, "62_files_folder")
+        ok("files: entering folders changes the list", r1.differs(r0, VX0, 45, VX1, 700) > 1500)
+        out = g.type("ls /tmp/0gt", 1.0)
+        ok("files: prepared folder exists (shell)", "hello.txt" in out and "[DIR]  sub" in out, out[-200:])
+        # open hello.txt (rows: link sub hello.txt; hidden .hid not shown)
+        g.tap(512, 167); time.sleep(1.2)
+        v1 = Shot(g, "63_files_viewer")
+        ok("files: viewer shows the file text", v1.bright(VX0 + 8, 50, VX0 + 200, 75, 170) > 60)
+        g.tap(273, 20); time.sleep(0.8)                          # back arrow
+        r2 = Shot(g, "64_files_folder_again")
+        ok("files: back arrow returns to the list", r2.differs(v1, VX0, 45, VX1, 300) > 300 and r2.differs(r1, VX0, 45, VX1, 700) < 600)
+        # item sheet and Info
+        g.tap(744, 167); time.sleep(1.0)
+        sh = Shot(g, "65_files_sheet")
+        ok("files: the row menu opens a sheet", sh.differs(r2, VX0, 520, VX1, 744) > 3000)
+        g.tap(512, 716); time.sleep(1.0)                         # Info
+        inf = Shot(g, "66_files_info")
+        ok("files: Info dialog", inf.differs(sh, VX0, 100, VX1, 740) > 1500)
+        g.key("ret"); time.sleep(0.8)
+        # rename with the on-screen keyboard only
+        g.tap(744, 167); time.sleep(0.9)
+        g.tap(512, 631); time.sleep(1.4)                         # Ubah nama
+        rn = Shot(g, "67_files_rename")
+        ok("files: rename dialog raises the on-screen keyboard", rn.bright(VX0, 548, VX1, 740, 200) > 800)
+        for _ in range(9): g.tap(*OSK["back"]); time.sleep(0.15)
+        osk_type(g, "ganti.txt"); time.sleep(0.4)
+        rn2 = Shot(g, "68_files_rename_typed")
+        ok("files: the typed name shows in the field", rn2.differs(rn, VX0 + 60, 132, VX1 - 60, 164) > 15)
+        g.tap(*OSK["enter"]); time.sleep(1.2)
+        out = g.type("ls /tmp/0gt", 1.0)
+        ok("files: rename done on the real file system", "ganti.txt" in out and "hello.txt" not in out, out[-200:])
+        out = g.type("cat /tmp/0gt/ganti.txt", 1.0)
+        ok("files: renamed file keeps its content", "Halo-dari-Files" in out, out[-200:])
+        # new folder / new file (physical keyboard in the dialog)
+        g.tap(734, 731); time.sleep(0.9)
+        g.tap(512, 673); time.sleep(1.2)
+        g.text("baru"); time.sleep(0.4); g.key("ret"); time.sleep(1.2)
+        g.tap(734, 731); time.sleep(0.9)
+        g.tap(512, 716); time.sleep(1.2)
+        g.text("n.txt"); time.sleep(0.4); g.key("ret"); time.sleep(1.2)
+        out = g.type("ls /tmp/0gt", 1.0)
+        ok("files: new folder created", "[DIR]  baru" in out, out[-200:])
+        ok("files: new file created", "n.txt" in out, out[-200:])
+        r3 = Shot(g, "69_files_after_create")
+        # delete (rows now: baru link sub ganti.txt n.txt)
+        g.tap(744, 264); time.sleep(0.9)
+        g.tap(512, 673); time.sleep(1.1)
+        dl = Shot(g, "70_files_delete")
+        ok("files: delete asks first", dl.differs(r3, VX0, 100, VX1, 600) > 1500)
+        g.key("ret"); time.sleep(1.2)
+        out = g.type("ls /tmp/0gt", 1.0)
+        ok("files: file deleted", "n.txt" not in out and "ganti.txt" in out, out[-200:])
+        g.tap(744, 119); time.sleep(0.9)                          # the link (row 1)
+        g.tap(512, 673); time.sleep(1.1); g.key("ret"); time.sleep(1.2)
+        out = g.type("ls /tmp/0gt", 1.0)
+        ok("files: link deleted", "link" not in out and "[DIR]  sub" in out, out[-200:])
+        out = g.type("ls /tmp/0gt/sub", 1.0)
+        ok("files: the link target stays", "in.txt" in out, out[-200:])
+        g.tap(744, 119); time.sleep(0.9)                          # the folder sub (row 1)
+        g.tap(512, 673); time.sleep(1.1); g.key("ret"); time.sleep(1.4)
+        out = g.type("ls /tmp/0gt", 1.0)
+        ok("files: folder with content deleted", "sub" not in out and "baru" in out, out[-200:])
+        out = g.type("ls /tmp/0gt/sub", 1.0)
+        ok("files: its content is gone too", "in.txt" not in out, out[-200:])
+        # permissions: the GUI works as the logged in user, so the root directory refuses
+        g.tap(273, 20); time.sleep(0.8); g.tap(273, 20); time.sleep(0.9)
+        g.tap(734, 731); time.sleep(0.9)
+        g.tap(512, 673); time.sleep(1.2)
+        g.text("zz"); time.sleep(0.3); g.key("ret"); time.sleep(1.0)
+        er = Shot(g, "71_files_permission")
+        ok("files: permission denied is shown in the dialog", er.count(VX0 + 50, 168, VX0 + 140, 188, lambda r, g_, b: r > 120 and r - b > 15) > 10)
+        g.key("esc"); time.sleep(0.8)
+        out = g.type("ls /", 1.0)
+        ok("files: nothing was created in /", " zz" not in out, out[-200:])
+        go_home(g)
+        g.tap(*FILES_ICON); time.sleep(2.2)
+        r4 = Shot(g, "72_files_reopened")
+        ok("files: reopens on the list", r4.differs(home, VX0, 0, VX1, 768) > 20000)
+        go_home(g)
+        st = status(g)
+        ok("files: GUI still running", "GUI          : running" in st, st[-300:])
+        m = re.search(r"peak (\d+) of (\d+)", st)
+        ok("files: stack peak below half", bool(m) and int(m.group(1)) < int(m.group(2)) // 2, st[-200:])
+        out = g.type("mem", 1.0)
+        ok("files: shell still healthy", "[user@RioOS" in out, out[-200:])
+    finally:
+        g.close()
+
+
 SESSIONS = [("gui", session_gui), ("apps", session_apps), ("terminal", session_terminal), ("modes", session_modes),
-            ("fallback", session_fallback), ("usb", session_usb)]
+            ("fallback", session_fallback), ("usb", session_usb), ("osk", session_osk), ("files", session_files)]
 
 if __name__ == "__main__":
     for name, fn in SESSIONS:

@@ -123,11 +123,11 @@ MODULES=(
 
 # The native GUI (gui/): freestanding C++17, same flags as the kernel. Listed explicitly so a stray file never gets linked.
 GUI_SOURCES=(
-    gui/graphics/gfx gui/graphics/animation gui/graphics/font gui/graphics/image gui/graphics/compositor
-    gui/components/ui gui/components/status_bar gui/components/navigation
-    gui/core/gui gui/core/gui_manager gui/core/gui_event gui/core/gui_state gui/core/platform_kernel
-    gui/desktop/home gui/desktop/loading gui/desktop/lockscreen gui/desktop/notification gui/desktop/launcher
-    gui/apps/placeholder gui/apps/settings gui/apps/phone gui/apps/messages gui/apps/clock gui/apps/terminal
+    gui/graphics/gfx gui/graphics/animation gui/graphics/font gui/graphics/image gui/graphics/compositor gui/graphics/wallpaper
+    gui/components/ui gui/components/status_bar gui/components/navigation gui/components/osk
+    gui/core/gui gui/core/gui_manager gui/core/gui_event gui/core/gui_state gui/core/platform_kernel gui/core/prefs gui/core/sound
+    gui/desktop/home gui/desktop/loading gui/desktop/lockscreen gui/desktop/notification gui/desktop/launcher gui/desktop/ringer
+    gui/apps/placeholder gui/apps/settings gui/apps/phone gui/apps/messages gui/apps/clock gui/apps/terminal gui/apps/files
 )
 
 # MINIMAL PRINT CUMA INI

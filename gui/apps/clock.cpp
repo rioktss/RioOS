@@ -26,6 +26,7 @@
 #include "gui/assets.h"
 #include "gui/animation.h"
 #include "gui/platform.h"
+#include "gui/internal.h"
 
 /*
  * Clock app (reference: app/clock). Four pages under a title and a bottom navigation: Jam (analog dial with hour / minute / second
@@ -110,12 +111,6 @@ const char* const k_weekday[7] = {"Minggu", "Senin", "Selasa", "Rabu", "Kamis", 
 const char* const k_month[12] = {"Januari", "Februari", "Maret",   "April",   "Mei",      "Juni",
                                  "Juli",    "Agustus",  "September", "Oktober", "November", "Desember"};
 
-struct Alarm
-{
-    int h, m, on;
-    char label[LBL_MAX + 4];
-};
-
 struct Lap
 {
     int n;
@@ -125,8 +120,6 @@ struct Lap
 
 /* ---- state (survives closing the window) ---- */
 int s_inited;
-Alarm s_alarm[MAX_ALARMS];
-int s_nalarm;
 Lap s_lap[MAX_LAPS];
 int s_nlap;
 int s_lap_next = 1;
@@ -151,6 +144,8 @@ char s_time_str[12];
 char s_date_str[40];
 
 int s_t_total = 300, s_t_sec = 300, s_t_run;
+int s_t_fire;                /* the timer reached zero and nobody was told yet */
+int s_win_open;              /* the Clock window is shown (it steps the timer itself then) */
 uint32_t s_t_next;
 Tween s_ring;                /* Q16 fraction of the ring that is lit */
 uint32_t s_ring_inv;
@@ -245,7 +240,7 @@ void fmt_timer(char* d, int sec)
 
 void layout_scroll()
 {
-    int a = 104 * s_nalarm - 912;
+    int a = 104 * g_prefs.nalarm - 912;
     int l = 329 + 48 * s_nlap - 994;
     scroller_set_max(&s_sc[1], a > 0 ? CSS(a) : 0);
     scroller_set_max(&s_sc[3], l > 0 ? CSS(l) : 0);
@@ -254,19 +249,6 @@ void layout_scroll()
 void init_state()
 {
     s_inited = 1;
-    s_nalarm = 0;
-    const int h[3] = {7, 12, 21};
-    const int m[3] = {0, 30, 0};
-    const int on[3] = {1, 0, 1};
-    const char* const lb[3] = {"Bangun pagi", "Makan siang", "Tidur"};
-    for (int i = 0; i < 3; ++i)
-    {
-        Alarm& a = s_alarm[s_nalarm++];
-        a.h = h[i];
-        a.m = m[i];
-        a.on = on[i];
-        ui_copy(a.label, (int)sizeof(a.label), lb[i]);
-    }
     s_nlap = 0;
     s_lap_next = 1;
     s_t_total = s_t_sec = 300;
@@ -340,6 +322,7 @@ int timer_step(uint32_t now)
         {
             --s_t_sec;
             moved = 1;
+            if (s_t_sec == 0) s_t_fire = 1;
         }
         else
         {
@@ -449,7 +432,7 @@ int hit_control(int px, int py)
         int sp = s_sc[1].pos;
         if (hitr(CSS(634), CSS(832) - sp, CSS(66), CSS(66), X, Y)) return C_FAB;
         if (X >= CSS(20) && X < CSS(700))
-            for (int i = 0; i < s_nalarm; ++i)
+            for (int i = 0; i < g_prefs.nalarm; ++i)
             {
                 int top = CSS(72 + 104 * i) - sp;
                 if (Y >= top && Y < top + CSS(104))
@@ -614,7 +597,7 @@ void paint_switch(Surface& s, const Rect& c, int x, int y, int on)
 void paint_alarm_page(Surface& s, const Rect& c, uint32_t now)
 {
     int sp = s_sc[1].pos;
-    for (int i = 0; i < s_nalarm; ++i)
+    for (int i = 0; i < g_prefs.nalarm; ++i)
     {
         int top = CSS(72 + 104 * i) - sp;
         if (top >= CSS(994) || top + CSS(104) <= CSS(62)) continue;
@@ -626,7 +609,7 @@ void paint_alarm_page(Surface& s, const Rect& c, uint32_t now)
         g_dx -= (int)(((long long)CSS(20) * (Q16_ONE - e)) >> 16);
         int pv = tween_value(&s_pt[P_ITEM0 + i], now);
         if (pv > 0) box(s, c, CSS(20), top, CSS(680), CSS(104), CSS(16), color_scale(C_CARD, (uint32_t)clampi(pv >> 8, 0, 255)));
-        const Alarm& a = s_alarm[i];
+        const AlarmRec& a = g_prefs.alarm[i];
         char tb[8];
         fmt_pair(tb, (int)sizeof(tb), a.h, a.m, ":");
         ui_text(s, &c, F300_38, FF_ROBOTO, CSS(26) + g_dx, top + CSS(20) + g_dy, CSS(LH(38)), tb, A(C_WHITE), 0);
@@ -931,6 +914,7 @@ void paint(Surface& win, const Rect& clip)
 /* ---- actions ----------------------------------------------------------------------------------------------------------- */
 void close_dialog()
 {
+    app_keyboard_hide();
     s_dlg = 0;
     s_lo_valid = 0;
     s_lo_tried = 0;
@@ -951,19 +935,21 @@ void open_dialog(uint32_t now)
     s_lo_valid = 0;
     s_lo_tried = 0;
     app_invalidate_all();
+    app_keyboard_show(KB_NUMBER, ui_rect_q6(CSS(28), CSS(68), CSS(304), CSS100(7780)));
 }
 
 void save_alarm(uint32_t now)
 {
-    if (s_nalarm < MAX_ALARMS)
+    if (g_prefs.nalarm < MAX_ALARMS)
     {
-        Alarm& a = s_alarm[s_nalarm++];
+        AlarmRec& a = g_prefs.alarm[g_prefs.nalarm++];
         a.h = s_dlg_h;
         a.m = s_dlg_m;
         a.on = 1;
         ui_copy(a.label, (int)sizeof(a.label), s_dlg_label.len > 0 ? s_dlg_label.text : "Alarm");
         s_alarm_t0 = now;
         layout_scroll();
+        prefs_changed(now);
     }
     close_dialog();
 }
@@ -984,10 +970,11 @@ void activate(int id, uint32_t now)
     if (id >= C_SW0 && id < C_SW0 + MAX_ALARMS)
     {
         int i = id - C_SW0;
-        if (i < s_nalarm)
+        if (i < g_prefs.nalarm)
         {
-            s_alarm[i].on = !s_alarm[i].on;
+            g_prefs.alarm[i].on = !g_prefs.alarm[i].on;
             s_alarm_t0 = now;
+            prefs_changed(now);
         }
         return;
     }
@@ -1026,15 +1013,18 @@ void activate(int id, uint32_t now)
     case C_D_HH:
         s_dlg_focus = 0;
         s_dlg_typed = 0;
+        app_keyboard_show(KB_NUMBER, ui_rect_q6(CSS(28), CSS(68), CSS(304), CSS100(7780)));
         break;
     case C_D_MM:
         s_dlg_focus = 1;
         s_dlg_typed = 0;
+        app_keyboard_show(KB_NUMBER, ui_rect_q6(CSS(28), CSS(68), CSS(304), CSS100(7780)));
         break;
     case C_D_LABEL:
         s_dlg_focus = 2;
         s_caret_on = 1;
         s_caret_t = now;
+        app_keyboard_show(KB_TEXT, ui_rect_q6(CSS(28), CSS100(16580), CSS(304), CSS(52)));
         break;
     case C_D_CANCEL:
         close_dialog();
@@ -1210,6 +1200,7 @@ int on_event(const Event& e)
 void on_open()
 {
     if (!s_inited) init_state();
+    s_win_open = 1;
     uint32_t now = gui_now();
     s_open_t = now;
     s_alarm_t0 = now;
@@ -1246,6 +1237,7 @@ void on_open()
 
 void on_close()
 {
+    s_win_open = 0;
     s_press = C_NONE;
     s_press_in = 0;
     s_scroll_on = 0;
@@ -1340,7 +1332,7 @@ int on_tick(uint32_t now)
         tween_finished(&s_sec, now);
     }
     /* alarm list fade-in / lap fade-in */
-    if (page_visible(1, now) && s_nalarm > 0 && (int)(now - s_alarm_t0) < 80 * (s_nalarm - 1) + 500) pages = 1;
+    if (page_visible(1, now) && g_prefs.nalarm > 0 && (int)(now - s_alarm_t0) < 80 * (g_prefs.nalarm - 1) + 500) pages = 1;
     if (page_visible(3, now))
         for (int i = 0; i < s_nlap; ++i)
             if ((int)(now - s_lap[i].born) < 350)
@@ -1386,7 +1378,159 @@ int on_tick(uint32_t now)
     }
     return changed;
 }
+
+/* ---- the service: alarms and the timer keep working with the window closed -------------------------------------------------- */
+/* days since 1970-01-01 of a civil date (Howard Hinnant's algorithm) */
+long long days_from_civil(int y, int m, int d)
+{
+    y -= m <= 2;
+    long long era = (y >= 0 ? y : y - 399) / 400;
+    long long yoe = y - era * 400;
+    long long doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    long long doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + doe - 719468;
+}
+
+const int SNOOZE_MS = 5 * 60 * 1000;
+const int SVC_STEP_MS = 100;
+const int CATCH_UP_MIN = 5;
+
+uint32_t s_svc_t;
+int s_svc_have;
+long long s_svc_key;                 /* last minute (since the epoch) that was looked at */
+int s_snz_on;
+uint32_t s_snz_at;
+char s_snz_time[12];
+char s_snz_label[LBL_MAX + 4];
+char s_ring_time[12];
+char s_ring_label[LBL_MAX + 4];
+int s_ring_is_alarm;
+unsigned s_missed;
+
+void fmt_hm(char* d, int h, int m)
+{
+    d[0] = 0;
+    fmt_pair(d, 12, h, m, ":");
+}
+
+void ring_alarm_now(const char* tm, const char* label, uint32_t now)
+{
+    if (ringer_active())
+    {
+        ++s_missed;                                  /* something else is ringing already */
+        return;
+    }
+    ui_copy(s_ring_time, (int)sizeof(s_ring_time), tm);
+    ui_copy(s_ring_label, (int)sizeof(s_ring_label), label);
+    s_ring_is_alarm = 1;
+    ringer_start(RING_ALARM, tm, label, now);
+}
+
+void check_alarms_at(int mod, uint32_t now)
+{
+    for (int i = 0; i < g_prefs.nalarm; ++i)
+    {
+        const AlarmRec& a = g_prefs.alarm[i];
+        if (!a.on || a.h * 60 + a.m != mod) continue;
+        char tm[12];
+        fmt_hm(tm, a.h, a.m);
+        ring_alarm_now(tm, a.label[0] ? a.label : "Alarm", now);
+        return;                                      /* one screen at a time */
+    }
+}
 }   // namespace
+
+void clock_service_init(uint32_t now)
+{
+    (void)now;
+    if (!s_inited) init_state();
+    s_svc_have = 0;
+    s_svc_t = now - SVC_STEP_MS;
+    s_snz_on = 0;
+    s_ring_is_alarm = 0;
+    s_t_fire = 0;
+}
+
+void clock_ring_closed(int kind, int snoozed, int timed_out)
+{
+    uint32_t now = plat_millis();
+    (void)timed_out;
+    if (kind == RING_ALARM)
+    {
+        if (snoozed)
+        {
+            ui_copy(s_snz_time, (int)sizeof(s_snz_time), s_ring_time);
+            ui_copy(s_snz_label, (int)sizeof(s_snz_label), s_ring_label);
+            s_snz_on = 1;
+            s_snz_at = now + SNOOZE_MS;
+        }
+        else
+            s_snz_on = 0;
+        s_ring_is_alarm = 0;
+        return;
+    }
+    /* the timer: stopping it puts it back to the full time */
+    s_t_run = 0;
+    s_t_sec = s_t_total;
+    ring_to(now);
+    app_invalidate_all();
+}
+
+void clock_service_tick(uint32_t now)
+{
+    if (!s_inited) return;
+    if ((int32_t)(now - s_svc_t) < SVC_STEP_MS) return;
+    s_svc_t = now;
+
+    /* the timer: with the window open the app steps it (and repaints); the flag tells us it ran out */
+    if (!s_win_open) timer_step(now);
+    if (s_t_fire)
+    {
+        s_t_fire = 0;
+        if (!ringer_active())
+        {
+            char tm[12];
+            fmt_timer(tm, s_t_total);
+            s_ring_is_alarm = 0;
+            ringer_start(RING_TIMER, tm, "Timer selesai", now);
+        }
+        else
+            ++s_missed;
+    }
+
+    /* a snoozed alarm comes back after five minutes */
+    if (s_snz_on && (int32_t)(now - s_snz_at) >= 0)
+    {
+        if (!ringer_active())
+        {
+            s_snz_on = 0;
+            ring_alarm_now(s_snz_time, s_snz_label, now);
+        }
+    }
+
+    /* alarms: look at every minute that passed since the last look (a clock that jumps, e.g. a new time zone, is only noted) */
+    PlatTime t;
+    plat_time(&t);
+    int mod = t.hour * 60 + t.minute;
+    long long key = days_from_civil(t.year, t.month, t.day) * 1440 + mod;
+    if (!s_svc_have)
+    {
+        s_svc_have = 1;
+        s_svc_key = key;
+        return;
+    }
+    if (key == s_svc_key) return;
+    long long delta = key - s_svc_key;
+    s_svc_key = key;
+    if (delta < 1 || delta > CATCH_UP_MIN) return;
+    for (int k = (int)delta - 1; k >= 0; --k)
+    {
+        int m2 = ((mod - k) % 1440 + 1440) % 1440;
+        check_alarms_at(m2, now);
+    }
+}
+
+unsigned clock_missed_rings() { return s_missed; }
 
 const App app_clock = {"Jam", on_open, on_close, paint, on_event, on_tick};
 

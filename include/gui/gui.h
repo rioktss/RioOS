@@ -102,12 +102,24 @@ uint32_t gui_now();                          /* frame time, ms */
 void app_set_backdrop(int level);
 int app_battery_percent();                   /* the (simulated) battery level the status bar shows, 0..100 */
 
+/* On-screen keyboard (gui/components/osk.cpp). An app shows it when one of its text fields gets the focus (a touch or a click) and hides
+   it when the focus goes away. The keys arrive as ordinary EV_KEY events. `focus` is the focused field in window coordinates (viewport
+   pixels): the system pans the window up so that the field stays above the keyboard; the app keeps working in window coordinates.
+   The keyboard hides by itself when the window closes or is dragged away. */
+enum { KB_TEXT = 1, KB_NUMBER = 2, KB_TERMINAL = 3 };
+void app_keyboard_show(int mode, const Rect& focus);    /* no effect while the keyboard is switched off in Settings */
+void app_keyboard_hide();
+int app_keyboard_visible();
+int app_keyboard_enabled();                  /* the Settings switch (on by default) */
+void app_keyboard_set_enabled(int on);
+
 /* the applications (the files under gui/apps) */
 extern const App app_phone;
 extern const App app_messages;
 extern const App app_clock;
 extern const App app_settings;
 extern const App app_terminal;
+extern const App app_files;
 extern const App app_placeholder_calc;
 extern const App app_placeholder_music;
 extern const App app_placeholder_gallery;

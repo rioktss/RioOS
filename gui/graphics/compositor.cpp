@@ -41,6 +41,12 @@ namespace gui {
 namespace
 {
 Surface g_back, g_win, g_tmp;
+Surface g_win_light;               /* g_win converted to light colours (made when the light theme is switched on) */
+int g_light;                       /* application windows are shown through g_win_light */
+int g_bright = 100;                /* 0..100, the Settings slider */
+int g_dim256 = 256;                /* the dimming it stands for: 256 = full brightness */
+int g_recopy;                      /* the brightness changed: copy the whole back buffer again (nothing is composed) */
+unsigned g_light_pixels;
 Surface g_snap_status, g_snap_body;
 int g_snap_valid;
 Rect g_dirty[8];
@@ -99,16 +105,17 @@ void draw_app(Surface& d, const Rect& clip, const Scene& sc)
     const AppVis& v = sc.app;
     int op = (int)(((long long)clampi(v.op, 0, Q16_ONE) * 255 + 32768) >> 16);
     if (op <= 0) return;
+    const Surface& win = (g_light && g_win_light.px) ? g_win_light : g_win;
     if (app_is_identity(sc))
     {
-        blit_surface(d, 0, 0, g_win, surface_bounds(g_win), 255, &clip);
+        blit_surface(d, 0, -sc.osk_pan, win, surface_bounds(win), 255, &clip);          /* panned up while the keyboard is up */
         return;
     }
     int w = (int)(((long long)q6(GUI_VIEW_W) * v.sx) >> 16);
     int h = (int)(((long long)q6(GUI_VIEW_H) * v.sy) >> 16);
     if (w < 8 || h < 8) return;
     int rx = (int)(((long long)v.rad * v.sx) >> 16), ry = (int)(((long long)v.rad * v.sy) >> 16);
-    blit_scaled_rrect(d, v.tx, v.ty, w, h, rx, ry, g_win, surface_bounds(g_win), op, &clip);
+    blit_scaled_rrect(d, v.tx, v.ty, w, h, rx, ry, win, surface_bounds(win), op, &clip);
 }
 
 void render_home(Surface& d, const Rect& clip, const Scene& sc, int status, int body)
@@ -165,6 +172,7 @@ void compose(const Rect& r)
     if (sc.loading && sc.loading_op >= 255)
     {
         draw_loading(d, r, sc);
+        draw_ringer(d, r, sc);
         return;
     }
     int lock_covers = sc.lock_on && sc.lock_ty == 0 && sc.lock_op >= 255;
@@ -173,7 +181,7 @@ void compose(const Rect& r)
     {
         if (!app_covers)
         {
-            const Surface* wall = asset_image(IMG_WALLPAPER);
+            const Surface* wall = wallpaper_surface();
             if (wall)
                 blit_surface(d, 0, 0, *wall, surface_bounds(*wall), 255, &r);
             else
@@ -181,12 +189,14 @@ void compose(const Rect& r)
             draw_home(d, r, sc);
         }
         draw_app(d, r, sc);
+        draw_osk(d, r, sc);
         draw_control_center(d, r, sc);
         if (sc.cc_p > 0) g_tmp_valid = 0;
     }
     draw_lock(d, r, sc);
     draw_navbar(d, r, sc);
     if (sc.loading) draw_loading(d, r, sc);
+    draw_ringer(d, r, sc);
 }
 
 void add_dirty(const Rect& r0)
@@ -217,9 +227,18 @@ void add_dirty(const Rect& r0)
     g_dirty[g_ndirty++] = r;
 }
 
+/* software brightness: every channel times d / 256 (d = 256 leaves the pixel alone) */
+inline uint32_t dim_px(uint32_t p, uint32_t d)
+{
+    uint32_t rb = ((p & 0x00FF00FFu) * d >> 8) & 0x00FF00FFu;
+    uint32_t g = ((p & 0x0000FF00u) * d >> 8) & 0x0000FF00u;
+    return 0xFF000000u | rb | g;
+}
+
 /* copy the viewport rectangle r of the back buffer into the frame buffer; returns the physical row range */
 void copy_to_fb(const Rect& r, int* py0, int* py1)
 {
+    const uint32_t dim = (uint32_t)g_dim256;
     if (g_scale == Q16_ONE)
     {
         int y0 = g_oy + r.y, y1 = y0 + r.h;
@@ -227,7 +246,10 @@ void copy_to_fb(const Rect& r, int* py0, int* py1)
         {
             const uint32_t* s = g_back.px + (long long)y * g_back.stride + r.x;
             uint32_t* t = g_fb + (long long)(g_oy + y) * g_fbstride + g_ox + r.x;
-            for (int x = 0; x < r.w; ++x) t[x] = s[x] | 0xFF000000u;
+            if (dim >= 256)
+                for (int x = 0; x < r.w; ++x) t[x] = s[x] | 0xFF000000u;
+            else
+                for (int x = 0; x < r.w; ++x) t[x] = dim_px(s[x], dim);
         }
         *py0 = y0;
         *py1 = y1;
@@ -248,7 +270,7 @@ void copy_to_fb(const Rect& r, int* py0, int* py1)
         for (int x = x0; x < x1; ++x)
         {
             int sx = clampi((int)(((long long)(2 * x + 1) * 65536) / (2LL * g_scale)), 0, GUI_VIEW_W - 1);
-            t[x] = s[sx] | 0xFF000000u;
+            t[x] = dim >= 256 ? (s[sx] | 0xFF000000u) : dim_px(s[sx], dim);
         }
     }
     *py0 = g_oy + y0;
@@ -294,6 +316,8 @@ int comp_init()
     }
     g_back.opaque = 1;
     g_win.opaque = 1;
+    g_light = 0;
+    g_recopy = 0;
     g_ndirty = 0;
     g_have_prev = 0;
     g_snap_valid = 0;
@@ -310,7 +334,11 @@ void comp_shutdown()
     surface_free(&g_back);
     surface_free(&g_win);
     surface_free(&g_tmp);
+    surface_free(&g_win_light);
+    g_light = 0;
     comp_home_snapshot_free();
+    shadow_sprites_free();
+    home_cache_free();
     g_ready = 0;
     g_ndirty = 0;
 }
@@ -327,6 +355,109 @@ unsigned long long comp_present_pixels() { return g_pixels; }
 void comp_invalidate(const Rect& r) { add_dirty(r); }
 void comp_invalidate_all() { add_dirty(VIEW_RECT); }
 void comp_force_full() { g_full_pending = 1; }
+
+/* ---- theme: the light application windows ----
+   The apps paint dark colours into g_win. For the light theme every painted rectangle is also converted into g_win_light with the
+   css filter  invert(1) hue-rotate(180deg)  (lightness turns around, hues stay), and that copy is what gets composed. The matrix of
+   hue-rotate(180) has rows that sum to one, so the pair is  y = clamp(M * (255 - c)). */
+namespace
+{
+uint32_t light_px(uint32_t p)
+{
+    int r = 255 - (int)((p >> 16) & 255), g = 255 - (int)((p >> 8) & 255), b = 255 - (int)(p & 255);
+    int nr = (-147 * r + 366 * g + 37 * b) >> 8;
+    int ng = (109 * r + 110 * g + 37 * b) >> 8;
+    int nb = (109 * r + 366 * g - 219 * b) >> 8;
+    return 0xFF000000u | ((uint32_t)clampi(nr, 0, 255) << 16) | ((uint32_t)clampi(ng, 0, 255) << 8) | (uint32_t)clampi(nb, 0, 255);
+}
+
+void light_convert(const Rect& r0)
+{
+    if (!g_win_light.px || !g_win.px) return;
+    Rect r = rect_intersect(r0, VIEW_RECT);
+    if (rect_empty(r)) return;
+    uint32_t last_in = 0, last_out = light_px(0);
+    for (int y = r.y; y < r.y + r.h; ++y)
+    {
+        const uint32_t* s = g_win.px + (long long)y * g_win.stride;
+        uint32_t* t = g_win_light.px + (long long)y * g_win_light.stride;
+        for (int x = r.x; x < r.x + r.w; ++x)
+        {
+            uint32_t p = s[x] & 0x00FFFFFFu;
+            if (p != last_in)
+            {
+                last_in = p;
+                last_out = light_px(p);
+            }
+            t[x] = last_out;
+        }
+    }
+    g_light_pixels += (unsigned)r.w * (unsigned)r.h;
+}
+}   // namespace
+
+void comp_set_light(int light)
+{
+    light = light ? 1 : 0;
+    if (light == g_light) return;
+    if (light)
+    {
+        if (!g_ready) return;
+        if (!g_win_light.px)
+        {
+            g_win_light = surface_alloc(GUI_VIEW_W, GUI_VIEW_H);
+            if (!g_win_light.px) return;                      /* no memory: the windows stay dark */
+            g_win_light.opaque = 1;
+        }
+        light_convert(VIEW_RECT);
+    }
+    g_light = light;
+    g_tmp_valid = 0;
+    add_dirty(VIEW_RECT);
+}
+
+/* what must be painted so that the light conversion shows the colour wanted: p = 255 - clamp(M * d)  (hue-rotate(180) is its own
+   inverse, so the conversion of p is d again up to the clamping of very saturated colours). Used for pictures (wallpaper previews). */
+uint32_t comp_light_inverse_px(uint32_t d)
+{
+    int r = (int)((d >> 16) & 255), g = (int)((d >> 8) & 255), b = (int)(d & 255);
+    int nr = (-147 * r + 366 * g + 37 * b) >> 8;
+    int ng = (109 * r + 110 * g + 37 * b) >> 8;
+    int nb = (109 * r + 366 * g - 219 * b) >> 8;
+    return 0xFF000000u | ((uint32_t)(255 - clampi(nr, 0, 255)) << 16) | ((uint32_t)(255 - clampi(ng, 0, 255)) << 8) |
+           (uint32_t)(255 - clampi(nb, 0, 255));
+}
+
+int comp_light() { return g_light; }
+unsigned comp_light_pixels() { return g_light_pixels; }
+
+void comp_win_painted(const Rect& r)
+{
+    if (g_light) light_convert(r);
+}
+
+/* a window is shown full screen and the theme is light: the navigation pill must be dark to be seen */
+int comp_light_window_up() { return g_light && app_is_identity(g_scene); }
+
+void comp_set_brightness(int level)
+{
+    level = clampi(level, 0, 100);
+    g_bright = level;
+    int d = 64 + (192 * level + 50) / 100;                       /* 25 % .. 100 % */
+    if (d == g_dim256) return;
+    g_dim256 = d;
+    g_recopy = 1;
+}
+
+int comp_brightness() { return g_bright; }
+
+void comp_wallpaper_changed()
+{
+    if (!g_ready) return;
+    lock_prepare();
+    g_tmp_valid = 0;
+    add_dirty(VIEW_RECT);
+}
 
 void comp_view_to_phys(int vx, int vy, int* px, int* py)
 {
@@ -435,16 +566,26 @@ void comp_frame()
             add_dirty(app_rect(a));
             add_dirty(app_rect(b));
         }
+        if (a.osk_pan != b.osk_pan)
+            add_dirty(VIEW_RECT);                       /* the whole window moved */
+        else if (a.osk_p != b.osk_p || a.osk_serial != b.osk_serial)
+            add_dirty(osk_zone());
         if (a.cc_p != b.cc_p)
         {
             add_dirty(cc_rect(a.cc_p));
             add_dirty(cc_rect(b.cc_p));
         }
+        if (a.ring_op != b.ring_op || a.ring_serial != b.ring_serial || a.ring_press != b.ring_press)
+            add_dirty(VIEW_RECT);
+        else if (a.ring_pulse != b.ring_pulse)
+            add_dirty(ringer_pulse_rect());
         if (a.nav_on != b.nav_on || a.nav_op != b.nav_op || a.nav_pill != b.nav_pill || a.nav_active != b.nav_active || a.nav_dim != b.nav_dim) add_dirty(navbar_rect());
     }
     g_prev = g_scene;
     g_have_prev = 1;
-    if (!g_ndirty && !g_full_pending) return;
+    int recopy = g_recopy;
+    g_recopy = 0;
+    if (!g_ndirty && !g_full_pending && !recopy) return;
     g_tmp_valid = 0;
     int ymin = 1 << 30, ymax = -1;
     Rect todo[8];
@@ -454,12 +595,23 @@ void comp_frame()
     for (int i = 0; i < n; ++i)
     {
         compose(todo[i]);
-        int y0, y1;
-        copy_to_fb(todo[i], &y0, &y1);
-        ymin = mini(ymin, y0);
-        ymax = maxi(ymax, y1);
+        int y0 = 0, y1 = 0;
+        if (!recopy)
+        {
+            copy_to_fb(todo[i], &y0, &y1);
+            ymin = mini(ymin, y0);
+            ymax = maxi(ymax, y1);
+        }
         g_pixels += (unsigned long long)todo[i].w * (unsigned long long)todo[i].h;
         g_last = todo[i];
+    }
+    if (recopy)
+    {
+        int y0, y1;
+        copy_to_fb(VIEW_RECT, &y0, &y1);                 /* the new dimming for the whole picture; composed rectangles are inside it */
+        ymin = mini(ymin, y0);
+        ymax = maxi(ymax, y1);
+        g_last = VIEW_RECT;
     }
     if (g_full_pending)
     {

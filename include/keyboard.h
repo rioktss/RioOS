@@ -31,5 +31,7 @@ int keyboard_has_data();
 int keyboard_try_getc(char* out);
 /* queue a key as if it had been typed (the GUI Terminal app); served before device and serial input */
 void keyboard_inject(int key);
+/* Ctrl+C / Ctrl+Z of a running command from every key source (GUI Terminal, USB / virtio keyboard); see uart_poll_job_keys() */
+void keyboard_poll_job_keys(int (*filter)(int));
 
 #endif

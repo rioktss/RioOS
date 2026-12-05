@@ -61,10 +61,10 @@ def read_ppm(path):
 
 class Guest:
     def __init__(self, display="gui", gpu="virtio", extra=(), tz=420, mem="128M", smp=None, fwcfg=True, keep_disk=False,
-                 devices=True, serial_only=False):
+                 devices=True, serial_only=False, disk_from=None):
         self.tmp = tempfile.mkdtemp(prefix="rioos-gui-")
         self.disk = os.path.join(self.tmp, "disk.img")
-        shutil.copy(os.path.join(ROOT, "storage", "disk.img"), self.disk)
+        shutil.copy(disk_from or os.path.join(ROOT, "storage", "disk.img"), self.disk)
         self.mon = os.path.join(self.tmp, "mon.sock")
         self.qsock = os.path.join(self.tmp, "qmp.sock")
         args = [find_qemu(), "-M", "virt,gic-version=2,virtualization=on", "-global", "virtio-mmio.force-legacy=false",

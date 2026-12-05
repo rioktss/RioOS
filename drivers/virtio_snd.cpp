@@ -158,6 +158,7 @@ const char* snd_error_text(int rc)
         case SND_E_START: return "stream start failed";
         case SND_E_IO: return "transfer error or timeout";
         case SND_E_WAV: return "not a 16-bit PCM WAV file";
+        case SND_E_BUSY: return "the sound device is in use (the GUI is playing a sound)";
         default: return "error";
     }
 }
@@ -171,10 +172,17 @@ static int rate_index(uint32_t hz)
 
 typedef void (*SndFill)(void* ctx, uint8_t* dst, uint32_t bytes);
 
+/* the non-blocking stream (snd_stream_*): one open stream at a time, shared slots with play_stream (never used together) */
+static int st_open = 0;
+static uint32_t st_period = 0, st_rate = 0, st_channels = 0, st_inflight = 0;
+static int st_busy[SND_SLOTS];
+static uint32_t st_len[SND_SLOTS];
+
 /* One blocking playback: params -> prepare -> start -> keep SND_SLOTS periods in flight -> drain -> stop -> release. */
 static int play_stream(SndFill fill, void* ctx, uint32_t total, uint32_t rate_hz, uint32_t channels)
 {
     if (!present) return SND_E_NODEV;
+    if (st_open) return SND_E_BUSY;
     int ri = rate_index(rate_hz);
     uint32_t frame = channels * 2U;
     if (ri < 0 || channels < info.channels_min || channels > info.channels_max || channels > 8U) return SND_E_ARGS;
@@ -239,6 +247,103 @@ static int play_stream(SndFill fill, void* ctx, uint32_t total, uint32_t rate_hz
     }
     if (rc != SND_OK) ++errors;
     return rc;
+}
+
+/* ---- non-blocking stream: the GUI feeds one period per frame, nothing here waits for the device (except open / close, which are a few
+   control requests) ---- */
+static void st_reap()
+{
+    for (;;)
+    {
+        uint16_t head = 0; uint32_t len = 0;
+        if (!vq_poll(&txq, &head, &len)) break;
+        uint32_t s = head / 3U;
+        if (s >= SND_SLOTS || !st_busy[s]) { txq.broken = 1; ++errors; break; }
+        st_busy[s] = 0;
+        if (st_inflight > 0) --st_inflight;
+        if (slots[s].status.status != SND_S_OK) ++errors;
+        else bytes_played += st_len[s];
+    }
+}
+
+int snd_stream_open(uint32_t rate_hz, uint32_t channels)
+{
+    if (!present) return SND_E_NODEV;
+    if (st_open) return SND_E_BUSY;
+    int ri = rate_index(rate_hz);
+    uint32_t frame = channels * 2U;
+    if (ri < 0 || channels < info.channels_min || channels > info.channels_max || channels > 8U) return SND_E_ARGS;
+    if (txq.broken || ctlq.broken) return SND_E_IO;
+    uint32_t period = SND_PERIOD_BYTES - (SND_PERIOD_BYTES % frame);
+    req.p.code = SND_R_PCM_SET_PARAMS; req.p.stream_id = (uint32_t)info.out_stream;
+    req.p.buffer_bytes = period * SND_SLOTS; req.p.period_bytes = period; req.p.features = 0;
+    req.p.channels = (uint8_t)channels; req.p.format = (uint8_t)SND_FMT_S16; req.p.rate = (uint8_t)ri; req.p.pad = 0;
+    if (!control(&req, sizeof(SndSetParams), resp, 4U)) return SND_E_PARAMS;
+    if (!pcm_cmd(SND_R_PCM_PREPARE)) return SND_E_PREPARE;
+    if (!pcm_cmd(SND_R_PCM_START)) { (void)pcm_cmd(SND_R_PCM_RELEASE); return SND_E_START; }
+    for (uint32_t i = 0; i < SND_SLOTS; ++i) { st_busy[i] = 0; st_len[i] = 0; }
+    st_inflight = 0;
+    st_period = period; st_rate = rate_hz; st_channels = channels;
+    st_open = 1;
+    return SND_OK;
+}
+
+int snd_stream_is_open() { return st_open; }
+uint32_t snd_stream_period_frames() { return st_open ? st_period / (st_channels * 2U) : 0U; }
+uint32_t snd_stream_rate() { return st_open ? st_rate : 0U; }
+
+int snd_stream_free_slots()
+{
+    if (!st_open) return -1;
+    st_reap();
+    if (txq.broken) return -1;
+    int n = 0;
+    for (uint32_t i = 0; i < SND_SLOTS; ++i) if (!st_busy[i]) ++n;
+    return n;
+}
+
+int snd_stream_inflight() { if (st_open) st_reap(); return (int)st_inflight; }
+
+int snd_stream_write(const int16_t* pcm, uint32_t frames)
+{
+    if (!st_open) return SND_E_NODEV;
+    if (txq.broken) return SND_E_IO;
+    uint32_t bytes = frames * st_channels * 2U;
+    if (frames == 0 || bytes > st_period) return SND_E_ARGS;
+    st_reap();
+    if (txq.broken) return SND_E_IO;
+    uint32_t s = 0;
+    while (s < SND_SLOTS && st_busy[s]) ++s;
+    if (s == SND_SLOTS) return SND_E_BUSY;
+    const uint8_t* src = (const uint8_t*)pcm;
+    for (uint32_t i = 0; i < bytes; ++i) slots[s].data[i] = src[i];
+    slots[s].stream_id = (uint32_t)info.out_stream;
+    slots[s].status.status = 0; slots[s].status.latency = 0;
+    VSeg segs[3] = { { &slots[s].stream_id, 4U, 0 }, { slots[s].data, bytes, 0 }, { &slots[s].status, sizeof(SndStatus), 1 } };
+    if (vq_post(&txq, (uint16_t)(s * 3U), segs, 3) != 0) { ++errors; return SND_E_IO; }
+    st_busy[s] = 1; st_len[s] = bytes; ++st_inflight;
+    vq_kick(&txq);
+    return SND_OK;
+}
+
+void snd_stream_close()
+{
+    if (!st_open) return;
+    st_open = 0;
+    if (txq.broken) { ++errors; return; }
+    (void)pcm_cmd(SND_R_PCM_STOP);
+    (void)pcm_cmd(SND_R_PCM_RELEASE);
+    /* STOP / RELEASE hand back the periods the device still held */
+    while (st_inflight > 0)
+    {
+        uint16_t head = 0; uint32_t len = 0;
+        if (!vq_wait(&txq, &head, &len, 500U)) { txq.broken = 1; ++errors; break; }
+        uint32_t s = head / 3U;
+        if (s < SND_SLOTS) st_busy[s] = 0;
+        --st_inflight;
+    }
+    for (uint32_t i = 0; i < SND_SLOTS; ++i) st_busy[i] = 0;
+    st_inflight = 0;
 }
 
 struct CopyCtx { const uint8_t* src; uint32_t off; };

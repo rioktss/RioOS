@@ -54,7 +54,7 @@ QEv g_q[QN];
 int g_qh, g_qn;
 int g_enq_pressed;
 
-enum Owner { OWN_NONE = 0, OWN_LOCK, OWN_NAV, OWN_SURF };
+enum Owner { OWN_NONE = 0, OWN_LOCK, OWN_NAV, OWN_SURF, OWN_OSK, OWN_RING };
 enum SurfKind { SK_HOME = 0, SK_CC, SK_APP };
 
 struct Gesture
@@ -106,7 +106,7 @@ void forward(int type, int x, int y, uint32_t t)
     Event e;
     e.type = type;
     e.x = x;
-    e.y = y;
+    e.y = y + osk_pan();                    /* the window is panned up while the keyboard is up: window coordinates */
     e.key = 0;
     e.scroll = 0;
     e.time = t;
@@ -173,6 +173,15 @@ void cc_pin(Gesture& g, uint32_t t)
 void on_down(int vx, int vy, uint32_t t)
 {
     G.owner = OWN_NONE;
+    if (ringer_active())
+    {
+        /* the alarm screen is above everything and keeps the input to itself */
+        if (vx < 0 || vx >= GUI_VIEW_W || vy < 0 || vy >= GUI_VIEW_H) return;
+        G.owner = OWN_RING;
+        G.press = ringer_button_at(vx, vy);
+        ringer_press(G.press);
+        return;
+    }
     if (manager_loading()) return;
     if (vx < 0 || vx >= GUI_VIEW_W || vy < 0 || vy >= GUI_VIEW_H) return;      /* letterbox */
     G.x0 = vx;
@@ -210,6 +219,12 @@ void on_down(int vx, int vy, uint32_t t)
         G.kind = SK_CC;
         return;
     }
+    if (launcher_app_open() && osk_hit(vx, vy))
+    {
+        G.owner = OWN_OSK;
+        osk_pointer(EV_POINTER_DOWN, vx, vy, t);
+        return;
+    }
     if (launcher_active() && rect_contains(launcher_window_rect(), vx, vy))
     {
         G.owner = OWN_SURF;
@@ -239,6 +254,16 @@ void on_move(int vx, int vy, uint32_t t)
 {
     if (G.owner == OWN_NONE) return;
     uint32_t dt = t - G.last_t;
+    if (G.owner == OWN_RING)
+    {
+        ringer_press(ringer_button_at(vx, vy) == G.press ? G.press : 0);
+        return;
+    }
+    if (G.owner == OWN_OSK)
+    {
+        osk_pointer(EV_POINTER_MOVE, vx, vy, t);
+        return;
+    }
     if (G.owner == OWN_LOCK)
     {
         G.vel = vel_of(vy - G.last_y, dt);
@@ -300,6 +325,18 @@ void on_up(int vx, int vy, uint32_t t)
     int owner = G.owner;
     G.owner = OWN_NONE;
     if (owner == OWN_NONE) return;
+    if (owner == OWN_RING)
+    {
+        int btn = ringer_button_at(vx, vy);
+        ringer_press(0);
+        if (btn && btn == G.press) ringer_release(btn, t);
+        return;
+    }
+    if (owner == OWN_OSK)
+    {
+        osk_pointer(EV_POINTER_UP, vx, vy, t);
+        return;
+    }
     if (owner == OWN_LOCK)
     {
         int dyc = p2c(vy - G.y0);
@@ -358,7 +395,11 @@ void on_cancel(uint32_t t)
 {
     int owner = G.owner;
     G.owner = OWN_NONE;
-    if (owner == OWN_LOCK)
+    if (owner == OWN_RING)
+        ringer_press(0);
+    else if (owner == OWN_OSK)
+        osk_pointer(EV_POINTER_CANCEL, g_px, g_py, t);
+    else if (owner == OWN_LOCK)
     {
         manager_lock_press(0);
         manager_lock_back(t);
@@ -378,6 +419,11 @@ void on_cancel(uint32_t t)
 
 void on_key(int key, uint32_t t)
 {
+    if (ringer_active())
+    {
+        ringer_key(key, t);
+        return;
+    }
     if (manager_loading()) return;
     if (manager_lock_visible())
     {
@@ -389,7 +435,7 @@ void on_key(int key, uint32_t t)
         Event e;
         e.type = EV_KEY;
         e.x = g_px;
-        e.y = g_py;
+        e.y = g_py + osk_pan();
         e.key = key;
         e.scroll = 0;
         e.time = t;
@@ -402,11 +448,12 @@ void on_key(int key, uint32_t t)
 
 void on_scroll(int delta, uint32_t t)
 {
+    if (ringer_active()) return;
     if (manager_loading() || !launcher_app_open() || manager_lock_visible()) return;
     Event e;
     e.type = EV_SCROLL;
     e.x = g_px;
-    e.y = g_py;
+    e.y = g_py + osk_pan();
     e.key = 0;
     e.scroll = delta;
     e.time = t;

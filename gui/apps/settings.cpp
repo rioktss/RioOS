@@ -38,6 +38,7 @@
 #include "gui/assets.h"
 #include "gui/animation.h"
 #include "gui/platform.h"
+#include "gui/internal.h"
 
 namespace gui {
 
@@ -75,11 +76,12 @@ static constexpr int ROW_CHEV = 18 + (BLK2 > 24 ? BLK2 : 24) + 18 + 1;
 static constexpr int CARD_BATT_H = 1 + 20 + L48 + 2 + L14 + 20 + 1;
 static constexpr int CARD_ABOUT_H = 1 + 20 + 72 + 12 + L20 + 2 + L14 + 20 + 1;
 static constexpr int SECTION_H = 16 + L14 + 8;
-static constexpr int WALL_W = 240, WALL_H = 360;
+static constexpr int WT_W = 208, WT_H = 312, WT_GAP = 16, WT_X0 = 32;      /* wallpaper previews: 3 columns, 2 rows */
+static constexpr int ROW_TZ = 56;
 
-enum { PG_WIFI = 0, PG_BT, PG_DISPLAY, PG_SOUND, PG_BATTERY, PG_SYSTEM, PG_ABOUT, PG_WALLPAPER, NPAGE };
+enum { PG_WIFI = 0, PG_BT, PG_DISPLAY, PG_SOUND, PG_BATTERY, PG_SYSTEM, PG_ABOUT, PG_WALLPAPER, PG_TZ, NPAGE };
 static const char* const k_page_title[NPAGE] = {"Jaringan & internet", "Perangkat tersambung", "Layar", "Suara & getaran",
-                                                "Baterai", "Sistem", "Tentang ponsel", "Wallpaper"};
+                                                "Baterai", "Sistem", "Tentang ponsel", "Wallpaper", "Zona waktu"};
 
 struct Item
 {
@@ -96,20 +98,18 @@ static const Item k_items[NITEMS] = {
     {I_PALETTE_22, "Layar", "Kecerahan, mode gelap, wallpaper", "palette", PG_DISPLAY},
     {I_VOLUME_HIGH_22, "Suara & getaran", 0, "volume_up", PG_SOUND},
     {I_BATTERY_22, "Baterai", 0, "battery_full", PG_BATTERY},
-    {I_CONSOLE_LINE_22, "Sistem", "Mode terminal, perangkat keras", "terminal kernel", PG_SYSTEM},
+    {I_CONSOLE_LINE_22, "Sistem", "Mode terminal, zona waktu, perangkat keras", "terminal kernel timezone", PG_SYSTEM},
     {I_INFORMATION_22, "Tentang ponsel", "RioOS V3.0 BETA", "info", PG_ABOUT},
 };
 
-enum { SW_WIFI = 0, SW_DATA, SW_HOTSPOT, SW_BT, SW_DARK, SW_VIB, SW_SAVER, NSW };
-static constexpr int k_sw_init[NSW] = {1, 0, 0, 0, 1, 1, 0};
-enum { SL_BRIGHT = 0, SL_MEDIA, SL_RING, NSL };
-static constexpr int k_sl_init[NSL] = {80, 70, 50};
-enum { ACT_WALL = 0, ACT_TERM, NACT };
+enum { SW_WIFI = 0, SW_DATA, SW_HOTSPOT, SW_BT, SW_DARK, SW_VIB, SW_SAVER, SW_OSK, NSW };
+enum { SL_BRIGHT = 0, SL_MEDIA, SL_ALARM, SL_RING, NSL };
+enum { ACT_WALL = 0, ACT_TERM, ACT_TZ, NACT };
 
 /* what the pointer went down on */
-enum { P_NONE = -1, P_BACK = 0, P_SEARCH = 1, P_ITEM = 10, P_SWITCH = 30, P_SLIDER = 50, P_ACT = 60 };
+enum { P_NONE = -1, P_BACK = 0, P_SEARCH = 1, P_ITEM = 10, P_SWITCH = 30, P_SLIDER = 50, P_ACT = 60, P_WALL = 70, P_TZ = 90 };
 
-enum { E_ROW_SW = 1, E_ROW_VAL, E_ROW_CHEV, E_TITLE, E_SLIDER, E_CARD_BATT, E_CARD_ABOUT, E_SECTION, E_WALL, E_NOTE };
+enum { E_ROW_SW = 1, E_ROW_VAL, E_ROW_CHEV, E_TITLE, E_SLIDER, E_CARD_BATT, E_CARD_ABOUT, E_SECTION, E_WALLROW, E_NOTE, E_ROW_TZ };
 struct Elem
 {
     int type;
@@ -143,9 +143,7 @@ struct QR { int x, y, w, h; };      /* Q6 viewport px */
 
 /* ---- state that survives closing the window ---- */
 static int s_inited;
-static int s_sw[NSW];
 static Tween s_sw_tw[NSW];
-static int s_sl[NSL];
 static int s_cur, s_under, s_closing;               /* open sub page (-1 = list), the page below it (Wallpaper over Layar), closing animation */
 static Tween s_slide;                               /* 0 = page off screen right, 65536 = in place */
 static TextField s_tf;
@@ -161,6 +159,7 @@ static PlatSysInfo s_info;
 static char s_batt_txt[8];
 static char s_wifi_sub[64];
 static char s_str[8][80];
+static char s_tzs[TZ_COUNT][12];                  /* "UTC+7" of every zone of the time zone page */
 
 /* ---- small helpers ---- */
 static inline QR qr(int x, int y, int w, int h) { QR r = {x, y, w, h}; return r; }
@@ -238,6 +237,39 @@ static void fmt_tz(char* d, int cap, int minutes)
     }
 }
 
+/* the switches and sliders ARE the settings (core/prefs.cpp): reading and writing go to g_prefs */
+static int* sw_ref(int k)
+{
+    switch (k)
+    {
+    case SW_WIFI: return &g_prefs.wifi;
+    case SW_DATA: return &g_prefs.data;
+    case SW_HOTSPOT: return &g_prefs.hotspot;
+    case SW_BT: return &g_prefs.bt;
+    case SW_DARK: return &g_prefs.dark;
+    case SW_VIB: return &g_prefs.vib;
+    case SW_SAVER: return &g_prefs.saver;
+    default: return &g_prefs.osk;
+    }
+}
+static int sw_get(int k) { return *sw_ref(k) ? 1 : 0; }
+static int* sl_ref(int k)
+{
+    switch (k)
+    {
+    case SL_BRIGHT: return &g_prefs.brightness;
+    case SL_MEDIA: return &g_prefs.vol_media;
+    case SL_ALARM: return &g_prefs.vol_alarm;
+    default: return &g_prefs.vol_ring;
+    }
+}
+static int sl_get(int k) { return *sl_ref(k); }
+
+static void build_tz_strings()
+{
+    for (int i = 0; i < TZ_COUNT; ++i) fmt_tz(s_tzs[i], 12, i == 0 ? tz_system_minutes() : tz_zone_minutes(i));
+}
+
 /* str slots: 0 cpu, 1 cores, 2 memory, 3 gpu, 4 screen, 5 network, 6 uptime, 7 time zone */
 static void build_strings()
 {
@@ -257,7 +289,15 @@ static void build_strings()
     ui_append(s_str[4], 80, ", UI 720x1080");
     ui_copy(s_str[5], 80, s_info.net[0] ? s_info.net : "Tidak tersambung");
     fmt_uptime(s_str[6], 80, s_info.uptime_s);
-    fmt_tz(s_str[7], 80, s_info.tz_minutes);
+    {
+        int zi = tz_zone_index(g_prefs.tz_mode, g_prefs.tz_minutes);
+        s_str[7][0] = 0;
+        ui_append(s_str[7], 80, zi ? tz_zone_name(zi) : "Ikuti sistem");
+        ui_append(s_str[7], 80, ", ");
+        char z[12];
+        fmt_tz(z, 12, s_info.tz_minutes);
+        ui_append(s_str[7], 80, z);
+    }
     s_wifi_sub[0] = 0;
     if (s_info.net[0])
     {
@@ -315,17 +355,20 @@ static void layout(int pg, Lay& L)
         L.add(E_ROW_SW, ROW_SW1, P_SWITCH + SW_WIFI, 0, "Wi-Fi", s_wifi_sub);
         L.add(E_ROW_SW, ROW_SW0, P_SWITCH + SW_DATA, 0, "Data seluler", 0);
         L.add(E_ROW_SW, ROW_SW0, P_SWITCH + SW_HOTSPOT, 0, "Hotspot", 0);
+        L.add(E_NOTE, 16 + 3 * L14 + 16, P_NONE, 0, "Sakelar ini hanya menyimpan pilihan. Jaringan sebenarnya mengikuti kartu jaringan mesin (virtio-net), jadi alamatnya di atas selalu nyata.", 0);
         break;
     case PG_BT:
-        L.add(E_ROW_SW, ROW_SW1, P_SWITCH + SW_BT, 0, "Bluetooth", "Mati");
+        L.add(E_ROW_SW, ROW_SW1, P_SWITCH + SW_BT, 0, "Bluetooth", g_prefs.bt ? "Aktif" : "Mati");
+        L.add(E_NOTE, 16 + 2 * L14 + 16, P_NONE, 0, "Mesin ini tidak punya Bluetooth; sakelar hanya menyimpan pilihan.", 0);
         break;
     case PG_DISPLAY:
         L.add(E_TITLE, 16 + L16, P_NONE, 16, "Kecerahan", 0);
         L.y += 16;
         L.add(E_SLIDER, 16, P_SLIDER + SL_BRIGHT, SL_BRIGHT << 1, 0, 0);
         L.y += 16;
-        L.add(E_ROW_SW, ROW_SW1, P_SWITCH + SW_DARK, 0, "Mode gelap", "Aktif");
-        L.add(E_ROW_CHEV, ROW_CHEV, P_ACT + ACT_WALL, 0, "Wallpaper", "1.jpg");
+        L.add(E_ROW_SW, ROW_SW1, P_SWITCH + SW_DARK, 0, "Mode gelap", g_prefs.dark ? "Aktif" : "Mati");
+        L.add(E_ROW_CHEV, ROW_CHEV, P_ACT + ACT_WALL, 0, "Wallpaper", wallpaper_name(g_prefs.wallpaper));
+        L.add(E_NOTE, 16 + 3 * L14 + 16, P_NONE, 0, "Kecerahan meredupkan seluruh gambar lewat perangkat lunak. Mode gelap mati membuat jendela aplikasi terang; layar kunci, layar utama, keyboard dan panel cepat tetap gelap.", 0);
         break;
     case PG_SOUND:
     {
@@ -333,6 +376,10 @@ static void layout(int pg, Lay& L)
         L.add(E_TITLE, 16 + L16, P_NONE, 16, "Volume media", 0);
         L.y += 16;
         L.add(E_SLIDER, 16, dis ? P_NONE : P_SLIDER + SL_MEDIA, (SL_MEDIA << 1) | dis, 0, 0);
+        L.y += 16;
+        L.add(E_TITLE, 8 + L16, P_NONE, 8, "Volume alarm & timer", 0);
+        L.y += 16;
+        L.add(E_SLIDER, 16, dis ? P_NONE : P_SLIDER + SL_ALARM, (SL_ALARM << 1) | dis, 0, 0);
         L.y += 16;
         L.add(E_TITLE, 8 + L16, P_NONE, 8, "Volume dering", 0);
         L.y += 16;
@@ -345,6 +392,8 @@ static void layout(int pg, Lay& L)
             int lines = ui_text_lines(F400_14, CSS(680), msg);
             L.add(E_NOTE, 16 + lines * L14 + 16, P_NONE, 0, msg, 0);
         }
+        else
+            L.add(E_NOTE, 16 + 3 * L14 + 16, P_NONE, 0, "Melepas slider membunyikan nada contoh. Volume alarm dipakai Jam, volume dering dipakai nada panggil Telepon. Getar hanya menyimpan pilihan.", 0);
         break;
     }
     case PG_BATTERY:
@@ -352,9 +401,11 @@ static void layout(int pg, Lay& L)
         L.add(E_CARD_BATT, CARD_BATT_H, P_NONE, 0, 0, 0);
         L.y += 16;
         L.add(E_ROW_SW, ROW_SW0, P_SWITCH + SW_SAVER, 0, "Penghemat baterai", 0);
+        L.add(E_NOTE, 16 + 2 * L14 + 16, P_NONE, 0, "Pilihan disimpan, tetapi belum mengatur perangkat keras apa pun.", 0);
         break;
     case PG_SYSTEM:
         L.add(E_ROW_CHEV, ROW_CHEV, P_ACT + ACT_TERM, 0, "Mode terminal", "Ctrl+Alt+F1, kembali dengan Ctrl+Alt+F2");
+        L.add(E_ROW_SW, ROW_SW1, P_SWITCH + SW_OSK, 0, "Keyboard layar", "Muncul saat kolom teks disentuh");
         L.add(E_SECTION, SECTION_H, P_NONE, 0, "Perangkat keras", 0);
         L.add(E_ROW_VAL, ROW_VAL, P_NONE, 0, "Prosesor", s_str[0]);
         L.add(E_ROW_VAL, ROW_VAL, P_NONE, 0, "Inti CPU", s_str[1]);
@@ -363,7 +414,7 @@ static void layout(int pg, Lay& L)
         L.add(E_ROW_VAL, ROW_VAL, P_NONE, 0, "Layar", s_str[4]);
         L.add(E_ROW_VAL, ROW_VAL, P_NONE, 0, "Jaringan", s_str[5]);
         L.add(E_ROW_VAL, ROW_VAL, P_NONE, 0, "Waktu aktif", s_str[6]);
-        L.add(E_ROW_VAL, ROW_VAL, P_NONE, 0, "Zona waktu", s_str[7]);
+        L.add(E_ROW_CHEV, ROW_CHEV, P_ACT + ACT_TZ, 0, "Zona waktu", s_str[7]);
         break;
     case PG_ABOUT:
         L.y += 16;
@@ -376,10 +427,14 @@ static void layout(int pg, Lay& L)
         break;
     case PG_WALLPAPER:
         L.y += 24;
-        L.add(E_WALL, WALL_H, P_NONE, 0, 0, 0);
+        L.add(E_WALLROW, WT_H + WT_GAP, P_NONE, 0, 0, 0);
+        L.add(E_WALLROW, WT_H, P_NONE, 1, 0, 0);
         L.y += 24;
-        L.add(E_ROW_VAL, ROW_VAL, P_NONE, 0, "Wallpaper", "1.jpg");
-        L.add(E_NOTE, 16 + L14 + 16, P_NONE, 0, "Hanya satu wallpaper yang tersedia.", 0);
+        L.add(E_ROW_VAL, ROW_VAL, P_NONE, 0, "Wallpaper", wallpaper_name(g_prefs.wallpaper));
+        L.add(E_NOTE, 16 + 2 * L14 + 16, P_NONE, 0, "Wallpaper dipakai di layar kunci dan layar utama. Pilihan disimpan di disk.", 0);
+        break;
+    case PG_TZ:
+        for (int i = 0; i < TZ_COUNT; ++i) L.add(E_ROW_TZ, ROW_TZ, P_TZ + i, i, i == 0 ? "Ikuti sistem" : tz_zone_name(i), s_tzs[i]);
         break;
     default:
         break;
@@ -404,6 +459,13 @@ static QR elem_ctl_qr(const Elem& e, int ox)
     case E_SLIDER: return qr(CSS(20) + ox, CSS(e.y - 6), CSS(680), CSS(16 + 12));
     default: return qr(ox, CSS(e.y), VWQ, CSS(e.h));
     }
+}
+
+/* the preview i of the wallpaper page (Q6 viewport px) */
+static QR wall_qr(int i, int ox)
+{
+    int col = i % 3, row = i / 3;
+    return qr(CSS(WT_X0 + col * (WT_W + WT_GAP)) + ox, CSS(PH_H + 24 + row * (WT_H + WT_GAP)), CSS(WT_W), CSS(WT_H));
 }
 
 static int page_opx(uint32_t now)
@@ -437,6 +499,12 @@ static int ctl_qr(int id, QR* out)
         *out = back_qr(ox);
         return 1;
     }
+    if (id >= P_WALL && id < P_WALL + WALL_COUNT)
+    {
+        if (s_cur != PG_WALLPAPER) return 0;
+        *out = wall_qr(id - P_WALL, ox);
+        return 1;
+    }
     Lay L;
     layout(s_cur, L);
     for (int i = 0; i < L.n; ++i)
@@ -465,9 +533,12 @@ static int hit_control(int x, int y)
         return P_NONE;
     }
     if (press_hit(P_BACK, x, y)) return P_BACK;
+    int ox = page_opx(gui_now()) * 64;
+    if (s_cur == PG_WALLPAPER)
+        for (int i = 0; i < WALL_COUNT; ++i)
+            if (qr_hit(wall_qr(i, ox), x, y, 0)) return P_WALL + i;
     Lay L;
     layout(s_cur, L);
-    int ox = page_opx(gui_now()) * 64;
     for (int i = 0; i < L.n; ++i)
         if (L.e[i].ctl != P_NONE && qr_hit(elem_ctl_qr(L.e[i], ox), x, y, L.e[i].type == E_ROW_SW ? 2 : 0)) return L.e[i].ctl;
     return P_NONE;
@@ -565,7 +636,7 @@ static void paint_elem(Surface& s, const Rect& c, const Elem& e, int ox, uint32_
     case E_SLIDER:
     {
         int k = clampi(e.a >> 1, 0, NSL - 1);
-        paint_slider(s, c, ox, y, s_sl[k], e.a & 1);
+        paint_slider(s, c, ox, y, sl_get(k), e.a & 1);
         break;
     }
     case E_CARD_BATT:
@@ -584,15 +655,38 @@ static void paint_elem(Surface& s, const Rect& c, const Elem& e, int ox, uint32_
         ui_text_center(s, &c, F400_14, FF_ROBOTO, CSS(37) + ox, CSS(646), CSS(e.y + 21 + 72 + 12 + L20 + 2), CSS(L14), "RioOS V3.0 BETA", C_MUTED);
         break;
     }
-    case E_WALL:
+    case E_WALLROW:
     {
-        const Surface* img = asset_image(IMG_WALLPAPER);
-        int x = CSS(240) + ox;
-        if (img && img->px)
-            blit_scaled_rrect(s, x, y, CSS(WALL_W), CSS(WALL_H), CSS(24), CSS(24), *img, surface_bounds(*img), 255, &c);
-        else
-            ui_fill(s, &c, x, y, CSS(WALL_W), CSS(WALL_H), CSS(24), C_CARD);
-        ui_border(s, &c, x, y, CSS(WALL_W), CSS(WALL_H), CSS(24), 64, C_CARD);
+        for (int col = 0; col < 3; ++col)
+        {
+            int i = e.a * 3 + col;
+            if (i >= WALL_COUNT) break;
+            QR q = wall_qr(i, ox);
+            int sel = g_prefs.wallpaper == i;
+            wallpaper_draw_thumb(s, &c, i, q.x, q.y, q.w, q.h, CSS(20));
+            if (pressed(P_WALL + i)) ui_fill(s, &c, q.x, q.y, q.w, q.h, CSS(20), rgba(0, 0, 0, 90));
+            /* the name on a dark chip along the bottom edge (readable on every picture, in both themes) */
+            ui_fill(s, &c, q.x + CSS(30), q.y + q.h - CSS(46), q.w - CSS(60), CSS(28), CSS(14), rgba(0, 0, 0, 150));
+            ui_text_center(s, &c, F500_13, FF_ROBOTO, q.x, q.w, q.y + q.h - CSS(39), CSS(14), wallpaper_name(i), C_WHITE);
+            if (sel)
+            {
+                ui_border(s, &c, q.x, q.y, q.w, q.h, CSS(20), CSS(4), C_ACC);
+                ui_circle(s, &c, q.x + q.w - CSS(26), q.y + CSS(26), CSS(15), C_ACC);
+                ui_icon_center(s, &c, I_CHECK_24, q.x + q.w - CSS(26), q.y + CSS(26), C_ON_ACC);
+            }
+            else
+                ui_border(s, &c, q.x, q.y, q.w, q.h, CSS(20), 64, C_CARD);
+        }
+        break;
+    }
+    case E_ROW_TZ:
+    {
+        int sel = tz_zone_index(g_prefs.tz_mode, g_prefs.tz_minutes) == e.a;
+        if (pressed(e.ctl)) fillr(s, c, ox, y, VWQ, CSS(e.h), C_PRESS);
+        ui_text(s, &c, F500_16, FF_ROBOTO, CSS(20) + ox, CSS(e.y + (ROW_TZ - L16) / 2), CSS(L16), e.t, sel ? C_ACC : C_TEXT);
+        ui_text_right(s, &c, F400_14, FF_ROBOTO, CSS(20) + ox, CSS(630), CSS(e.y + (ROW_TZ - L14) / 2), CSS(L14), e.sub, C_MUTED);
+        if (sel) ui_icon_center(s, &c, I_CHECK_24, CSS(678) + ox, CSS(e.y + ROW_TZ / 2), C_ACC);
+        bline(s, c, ox, y, CSS(e.h), C_CARD);
         break;
     }
     case E_NOTE:
@@ -691,6 +785,7 @@ static void open_page(int pg, uint32_t now)
         s_focus = 0;
         inv_search();
     }
+    app_keyboard_hide();
     s_under = (s_cur >= 0 && pg == PG_WALLPAPER) ? s_cur : -1;
     s_cur = pg;
     s_sl_focus = 0;
@@ -716,9 +811,20 @@ static void close_page(uint32_t now)
 static void slider_set(int k, int v)
 {
     v = clampi(v, 0, 100);
-    if (s_sl[k] == v) return;
-    s_sl[k] = v;
+    if (sl_get(k) == v) return;
+    *sl_ref(k) = v;
+    if (k == SL_BRIGHT) comp_set_brightness(v);                 /* the picture dims at once */
+    prefs_changed(gui_now());
     inv_ctl(P_SLIDER + k);
+}
+
+/* a slider was let go (pointer or key): play the sound it controls once, at the new volume */
+static void slider_released(int k)
+{
+    if (k == SL_BRIGHT || !sound_present()) return;
+    if (k == SL_MEDIA) sound_play(SOUND_DING, g_prefs.vol_media, 0);
+    else if (k == SL_ALARM) sound_play(SOUND_ALARM, g_prefs.vol_alarm, 0);
+    else sound_play(SOUND_RINGBACK, g_prefs.vol_ring, 0);
 }
 
 static void slider_from_pointer(int k, int x)
@@ -740,8 +846,43 @@ static void activate(int id, uint32_t now)
     else if (id >= P_SWITCH && id < P_SWITCH + NSW)
     {
         int k = id - P_SWITCH;
-        s_sw[k] = !s_sw[k];
-        tween_start(&s_sw_tw[k], now, tween_value(&s_sw_tw[k], now), s_sw[k] * 256, 200, 0, EASE_CSS_EASE);
+        int v = !sw_get(k);
+        if (k == SW_OSK)
+            app_keyboard_set_enabled(v);
+        else
+        {
+            *sw_ref(k) = v;
+            prefs_changed(now);
+        }
+        if (k == SW_DARK) comp_set_light(!v);                   /* application windows turn light / dark at once */
+        tween_start(&s_sw_tw[k], now, tween_value(&s_sw_tw[k], now), sw_get(k) * 256, 200, 0, EASE_CSS_EASE);
+        app_invalidate_all();
+    }
+    else if (id >= P_WALL && id < P_WALL + WALL_COUNT)
+    {
+        int w = id - P_WALL;
+        if (w != g_prefs.wallpaper && wallpaper_select(w) == 0)
+        {
+            g_prefs.wallpaper = w;
+            comp_wallpaper_changed();                           /* home screen and lock screen follow */
+            prefs_changed(now);
+        }
+        app_invalidate_all();
+    }
+    else if (id >= P_TZ && id < P_TZ + TZ_COUNT)
+    {
+        int i = id - P_TZ;
+        g_prefs.tz_mode = i == 0 ? TZ_AUTO : TZ_FIXED;
+        g_prefs.tz_minutes = i == 0 ? 0 : tz_zone_minutes(i);
+        tz_apply();                                             /* every clock follows, also the shell's */
+        prefs_changed(now);
+        refresh_info();
+        app_invalidate_all();
+    }
+    else if (id == P_ACT + ACT_TZ)
+    {
+        build_tz_strings();
+        open_page(PG_TZ, now);
     }
     else if (id == P_ACT + ACT_WALL) open_page(PG_WALLPAPER, now);
     else if (id == P_ACT + ACT_TERM) plat_request_terminal_mode();
@@ -756,8 +897,9 @@ static void press_cancel()
     inv_ctl(id);
 }
 
-static void focus_search(uint32_t now)
+static void focus_search(uint32_t now, int kb)
 {
+    if (kb) app_keyboard_show(KB_TEXT, qr_rect(search_qr()));
     if (s_focus && s_caret_on) return;
     s_focus = 1;
     s_caret_on = 1;
@@ -792,10 +934,10 @@ static int on_key(int key, uint32_t now)
         s_sl_focus = clampi(s_sl_focus, 0, n - 1);
         int k = ids[s_sl_focus];
         if (key == KEY_TAB) { s_sl_focus = (s_sl_focus + 1) % n; return 1; }
-        if (key == KEY_LEFT) { slider_set(k, s_sl[k] - 5); return 1; }
-        if (key == KEY_RIGHT) { slider_set(k, s_sl[k] + 5); return 1; }
-        if (key == KEY_HOME) { slider_set(k, 0); return 1; }
-        if (key == KEY_END) { slider_set(k, 100); return 1; }
+        if (key == KEY_LEFT) { slider_set(k, sl_get(k) - 5); slider_released(k); return 1; }
+        if (key == KEY_RIGHT) { slider_set(k, sl_get(k) + 5); slider_released(k); return 1; }
+        if (key == KEY_HOME) { slider_set(k, 0); slider_released(k); return 1; }
+        if (key == KEY_END) { slider_set(k, 100); slider_released(k); return 1; }
         return 0;
     }
     if (key == KEY_ESC)
@@ -809,6 +951,7 @@ static int on_key(int key, uint32_t now)
         else if (s_focus)
         {
             s_focus = 0;
+            app_keyboard_hide();
             inv_search();
         }
         else
@@ -818,13 +961,19 @@ static int on_key(int key, uint32_t now)
     if (key == KEY_ENTER)
     {
         if (s_nvis == 1) open_page(k_items[s_vis[0]].page, now);
+        else if (s_focus)
+        {
+            s_focus = 0;                                        /* "search" key: done typing */
+            app_keyboard_hide();
+            inv_search();
+        }
         return 1;
     }
     int printable = key >= 32 && key < 127;
     if (!s_focus)
     {
         if (!printable) return 0;
-        focus_search(now);
+        focus_search(now, 0);
     }
     if (tf_key(&s_tf, key))
     {
@@ -851,12 +1000,13 @@ static int on_event(const Event& e)
         if (s_focus && id != P_SEARCH)
         {
             s_focus = 0;
+            app_keyboard_hide();
             inv_search();
         }
         if (id == P_NONE) return 1;
         s_press = id;
         s_press_in = 1;
-        if (id == P_SEARCH) focus_search(now);
+        if (id == P_SEARCH) focus_search(now, 1);
         else if (id >= P_SLIDER && id < P_SLIDER + NSL) slider_from_pointer(id - P_SLIDER, e.x);
         else inv_ctl(id);
         return 1;
@@ -881,7 +1031,10 @@ static int on_event(const Event& e)
         int id = s_press, in = s_press_in;
         if (id == P_NONE) return 1;
         press_cancel();
-        if (in && !(id >= P_SLIDER && id < P_SLIDER + NSL) && press_hit(id, e.x, e.y)) activate(id, now);
+        if (id >= P_SLIDER && id < P_SLIDER + NSL)
+            slider_released(id - P_SLIDER);
+        else if (in && press_hit(id, e.x, e.y))
+            activate(id, now);
         return 1;
     }
     case EV_POINTER_CANCEL:
@@ -951,12 +1104,7 @@ static int on_tick(uint32_t now)
 /* ---- window lifetime ---- */
 static void init_state()
 {
-    for (int k = 0; k < NSW; ++k)
-    {
-        s_sw[k] = k_sw_init[k];
-        tv_set(&s_sw_tw[k], s_sw[k] * 256);
-    }
-    for (int k = 0; k < NSL; ++k) s_sl[k] = k_sl_init[k];
+    for (int k = 0; k < NSW; ++k) tv_set(&s_sw_tw[k], sw_get(k) * 256);
     s_cur = s_under = -1;
     s_closing = 0;
     tv_set(&s_slide, 0);
@@ -971,7 +1119,9 @@ static void on_open()
     if (!s_inited) init_state();
     if (s_closing) finish_close();
     else if (s_cur >= 0) tv_set(&s_slide, 65536);
-    for (int k = 0; k < NSW; ++k) tv_set(&s_sw_tw[k], s_sw[k] * 256);
+    for (int k = 0; k < NSW; ++k) tv_set(&s_sw_tw[k], sw_get(k) * 256);
+    if (s_cur < 0 && s_tf.len > 0) tf_clear(&s_tf);          /* a search left over from the last visit would hide the list */
+    build_tz_strings();
     s_batt = app_battery_percent();
     build_batt();
     refresh_info();
@@ -996,5 +1146,7 @@ static void on_close()
 }
 
 const App app_settings = {"Setelan", on_open, on_close, paint, on_event, on_tick};
+
+int settings_test_page() { return s_cur; }
 
 }   /* namespace gui */

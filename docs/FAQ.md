@@ -60,6 +60,31 @@ RioOS is an open-source project by **Rio / rioktss**, developed in Indonesia and
 
 Yes, since 1.15.0: a native phone-style GUI written inside the kernel (software renderer, no browser or libraries). Start it with `bash linux/run-gui.sh`; inside the guest `Ctrl+Alt+F1` shows the text terminal and `Ctrl+Alt+F2` the GUI, like virtual consoles on Linux. See [GUI.md](./GUI.md). `run.sh` and `run-terminal.sh` work as before.
 
+## Can I use the GUI without a physical keyboard?
+
+Yes, since 1.16.0. When a text field is touched or clicked, an on-screen keyboard slides up (letters, symbols, a number pad for the clock and a terminal
+layout with Esc / Tab / Ctrl / arrows). Phone, Messages, Settings, Clock, Files and the Terminal app work completely with the mouse or touch. It can be
+switched off in Settings -> Keyboard layar, and the physical keyboard keeps working at the same time. Limits (US letter layout only, no emoji or swipe typing,
+the window pans instead of resizing): [GUI.md](./GUI.md).
+
+## Is there a file manager?
+
+Yes, since 1.16.0: the **Files** tile of the GUI browses the kernel's real file system, opens text files (and a hex dump for binary ones), renames and deletes
+files, links and folders, shows info and creates folders and files. It works with the permissions of the shell user, so system folders are read-only, exactly
+like in the shell. Copy / move / paste and editing contents are not there yet (use `cp`, `mv`, `nano` in the Terminal app). See [GUI.md](./GUI.md).
+
+## Do the alarms ring? Does the volume do anything?
+
+Yes, since 1.17.0, **if the machine has a sound card**: start QEMU with `RIOOS_SOUND=pa` (or `alsa`, `sdl`, `coreaudio`, `dsound`, or `wav` to record a file) so that `virtio-sound` exists, see [DEVICES.md](./DEVICES.md). An enabled alarm rings when the clock reaches its minute (also on the lock screen), with a stop and a 5 minute snooze button; a finished timer rings too; the Phone app plays a ring-back tone; the sliders in Settings -> Suara set the volume of media / alarm / ring and play a short preview. Alarms and timers only ring while the GUI mode is running, and the three sample alarms of the prototype (07:00 and 21:00 on, 12:30 off) are in the list by default. Without a sound card everything works silently. See [GUI.md](./GUI.md), *Alarm, timer and sound*.
+
+## Are the Settings real? Where are they saved?
+
+Since 1.17.0 dark mode (a light theme for the application windows), brightness (software dimming of the window), the three volumes, wallpaper and time zone work, and they are saved in `~/.config/rioos/gui.conf` of the shell user (`/home/user/.config/rioos/gui.conf`), so they are still there after a reboot (use the same disk image). The file is plain text; a damaged one is clamped or ignored, never fatal. Wi-Fi, mobile data, hotspot, Bluetooth, vibration and battery saver only remember the switch: QEMU's `virt` machine has none of those devices. See [GUI.md](./GUI.md), *Settings that work*.
+
+## Does the GUI freeze during a long shell command?
+
+Not any more for commands that print, wait on the network or `sleep` (since 1.17.0, the console, the network wait loop and `sleep` run the GUI too, and `display status` shows the longest gap between two frames). Ctrl+C breaks such a command from the serial console, the keyboard or the Terminal app. A built-in command that computes silently for a long time still holds the shell thread, and the GUI stops until it ends. See [GUI.md](./GUI.md), *The GUI during long shell commands*.
+
 ## Does QEMU keep a CPU core busy while RioOS is idle?
 
 Not since 1.15.1. Earlier versions polled their input devices in a loop and QEMU showed 100 % of one host core even at an empty prompt (in every mode, `serial` included).

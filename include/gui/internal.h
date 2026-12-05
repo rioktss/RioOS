@@ -55,9 +55,9 @@ enum Screen
 };
 
 /* ---- the home screen icons ------------------------------------------------------------------------------------------ */
-#define NUM_ICONS 9          /* grid: 4 + Terminal, dock: 4 */
-#define NUM_GRID_ICONS 5
-#define DOCK_FIRST 5
+#define NUM_ICONS 10         /* grid: 4 + Terminal + Files, dock: 4 */
+#define NUM_GRID_ICONS 6
+#define DOCK_FIRST 6
 
 struct IconDef
 {
@@ -66,6 +66,7 @@ struct IconDef
     const char* letter;      /* tile letter */
     const App* app;
     const char* name;
+    int glyph1;              /* GuiIconId + 1 of an icon drawn instead of the tile letter, 0 = none */
 };
 extern const IconDef k_icons[NUM_ICONS];
 /* the 55 x 55 css px box of an icon at rest (Q6) */
@@ -113,6 +114,15 @@ struct Scene
     int nav_pill;            /* Q16: 0 resting, 65536 pressed (size animation) */
     int nav_active;          /* the pill is pressed (css .active: white background at once) */
     int nav_dim;             /* 0..255: an app shows a modal backdrop (css top layer) that dims the pill */
+    /* on-screen keyboard */
+    int osk_p;               /* Q16: 0 hidden .. 65536 fully up */
+    int osk_pan;             /* px the application window is shifted up so that the focused field stays visible */
+    int osk_serial;          /* changes whenever the keys look different (pressed key, shift, page) */
+    /* alarm / timer screen (above everything) */
+    int ring_op;             /* 0..255: 0 = not shown */
+    int ring_pulse;          /* 0..31: the pulsing circle */
+    int ring_press;          /* 0 none, 1 / 2 the button being pressed */
+    int ring_serial;         /* changes whenever the text or the buttons look different */
 };
 
 /* the persistent facts shown on screen */
@@ -132,6 +142,103 @@ void state_init(uint32_t now);
 /* refreshes time / date / battery; returns a bit mask: 1 = time or date text changed, 2 = battery changed (or still animating) */
 int state_update(uint32_t now);
 void scene_reset(Scene* s);
+
+/* ---- settings and what they drive (core/prefs.cpp) ------------------------------------------------------------------------- */
+#define PREF_MAX_ALARMS 20
+#define PREF_LBL_MAX 40
+struct AlarmRec
+{
+    int h, m, on;
+    char label[PREF_LBL_MAX + 4];
+};
+#define WALL_COUNT 6
+#define TZ_AUTO 0
+#define TZ_FIXED 1
+struct Prefs
+{
+    int dark;                                          /* 1 dark (default), 0 light application windows */
+    int brightness;                                    /* 0..100: software dimming of the whole picture */
+    int vol_media, vol_alarm, vol_ring;                /* 0..100 */
+    int wifi, data, hotspot, bt, vib, saver;           /* switches that only record a choice (this machine has no radios) */
+    int osk;                                           /* the on-screen keyboard appears when a text field is touched */
+    int wallpaper;                                     /* 0 .. WALL_COUNT - 1 */
+    int tz_mode;                                       /* TZ_AUTO: the machine's own zone, TZ_FIXED: tz_minutes */
+    int tz_minutes;
+    int nalarm;
+    AlarmRec alarm[PREF_MAX_ALARMS];
+};
+extern Prefs g_prefs;
+void prefs_defaults(Prefs* p);
+int prefs_serialize(const Prefs& p, char* out, int cap);     /* the text of the settings file; its length */
+void prefs_parse(const char* text, Prefs* p);                /* unknown / broken lines are ignored, values are clamped */
+void prefs_load();                                           /* gui_start: defaults, then the file; applies the time zone */
+void prefs_apply();                                          /* push dark mode, brightness and the wallpaper into the compositor */
+void prefs_changed(uint32_t now);                            /* something changed: the file is rewritten a moment later */
+void prefs_tick(uint32_t now);
+void prefs_flush();                                          /* write now when something is pending (gui_stop) */
+unsigned prefs_writes();                                     /* tests: files written / write attempts that failed */
+unsigned prefs_write_failures();
+int prefs_dirty();
+/* time zones of the Settings page: index 0 is "follow the system" */
+#define TZ_COUNT 17
+int tz_zone_minutes(int idx);                                /* idx 1..TZ_COUNT-1 */
+const char* tz_zone_name(int idx);
+int tz_zone_index(int mode, int minutes);                    /* the entry that matches the settings (0 when automatic or unknown) */
+void tz_apply();                                             /* plat_set_tz_minutes from the settings (no-op when automatic) */
+int tz_system_minutes();                                     /* the zone the machine had before the GUI changed it */
+
+/* ---- sound (core/sound.cpp): a little software synthesiser that feeds the platform's PCM stream, one period per frame ----------- */
+enum SoundId { SOUND_NONE = 0, SOUND_DING = 1, SOUND_RINGBACK = 2, SOUND_TIMER = 3, SOUND_ALARM = 4 };    /* the value is also the priority */
+void sound_init();                                           /* gui_start: looks for a sound device */
+int sound_present();                                         /* the machine has a sound device */
+/* starts a sound at volume 0..100 (the square of it is the gain). loop: repeat until sound_stop; otherwise it plays once. A sound of a lower
+   priority than the one playing is refused (returns 0). */
+int sound_play(int id, int volume, int loop);
+void sound_stop(int id);                                     /* SOUND_NONE stops whatever plays */
+int sound_playing();                                         /* the id that plays, SOUND_NONE when silent */
+void sound_tick(uint32_t now);                               /* every frame: fills the free periods, closes the stream when it has been silent */
+void sound_shutdown();
+unsigned long long sound_frames_mixed();                     /* tests */
+int sound_stream_open();                                     /* tests: the stream is open */
+
+/* ---- alarm / timer screen (desktop/ringer.cpp) and the Clock service (apps/clock.cpp) ------------------------------------------- */
+enum { RING_ALARM = 1, RING_TIMER = 2 };
+void ringer_init();
+void ringer_reset();                                         /* gui_stop: silences and hides */
+/* shows the screen and starts the sound (volume of the alarm slider); 0 when another one is already ringing */
+int ringer_start(int kind, const char* time_text, const char* label, uint32_t now);
+int ringer_active();                                         /* shown or fading: it takes all the input */
+void ringer_update(uint32_t now);                            /* writes g_scene.ring_*; times the ring out after a minute */
+int ringer_busy();
+int ringer_button_at(int vx, int vy);                        /* 0 none, 1 Tunda, 2 Berhenti */
+void ringer_press(int btn);
+void ringer_release(int btn, uint32_t now);                  /* the button was pressed and let go on itself */
+void ringer_key(int key, uint32_t now);
+void draw_ringer(Surface& d, const Rect& clip, const Scene& sc);
+Rect ringer_pulse_rect();
+unsigned ringer_starts();                                    /* tests */
+void clock_service_init(uint32_t now);                       /* gui_start */
+void clock_service_tick(uint32_t now);                       /* every frame: alarms, the timer, snoozing */
+void clock_ring_closed(int kind, int snoozed, int timed_out);
+unsigned clock_missed_rings();                               /* tests: alarms that came while another one rang */
+
+/* ---- wallpaper and theme (graphics/wallpaper.cpp, compositor) ------------------------------------------------------------- */
+const char* wallpaper_name(int idx);
+/* the wallpaper in use as an opaque 512 x 768 surface (the picture of the asset blob for index 0); 0 when it can not be made */
+const Surface* wallpaper_surface();
+int wallpaper_select(int idx);                               /* makes it the current one; 0 on success (the old one stays on failure) */
+/* a preview (Q6 box, any size; 208 x 312 css in Settings) of wallpaper idx painted into s at (x, y) with rounded corners r */
+void wallpaper_draw_thumb(Surface& s, const Rect* clip, int idx, int x, int y, int w, int h, int r);
+void wallpaper_free();
+void comp_set_light(int light);                              /* application windows in light colours (the dark window is converted) */
+int comp_light();
+void comp_set_brightness(int level);                         /* 0..100 */
+int comp_brightness();
+void comp_wallpaper_changed();                               /* repaint with the new wallpaper (and rebuild the lock screen) */
+int comp_light_window_up();                                  /* a light application window covers the screen (dark navigation pill) */
+void comp_win_painted(const Rect& r);                        /* the application painted r of its window (feeds the light copy) */
+unsigned comp_light_pixels();                                /* tests: pixels converted so far */
+uint32_t comp_light_inverse_px(uint32_t wanted);             /* the opaque pixel to paint so that the light theme shows `wanted` (pictures) */
 
 /* ---- compositor (graphics/compositor.cpp) --------------------------------------------------------------------------------- */
 int comp_init();                                       /* allocates the surfaces; 0 on success */
@@ -156,6 +263,8 @@ void comp_text_cache_reset();                          /* the lock date shadow h
 /* blurred copies of the home screen taken when an application starts to open / close */
 void comp_home_snapshot();
 void comp_home_snapshot_free();
+void home_cache_free();                                       /* the icon sprites of the home screen (desktop/home.cpp) */
+unsigned home_icon_sprite_hits();                             /* blits of a finished icon sprite (tests) */
 
 /* ---- desktop drawing (all draw into any surface, clipped to `clip`) ----------------------------------------------------------- */
 void draw_loading(Surface& d, const Rect& clip, const Scene& sc);
@@ -173,6 +282,37 @@ void draw_home_grid(Surface& d, const Rect& clip, const Scene& sc);
 void draw_dock(Surface& d, const Rect& clip, const Scene& sc);
 void draw_home_icon(Surface& d, const Rect& clip, int idx, int x, int y, int scale_q16, int opacity255);
 void draw_control_center(Surface& d, const Rect& clip, const Scene& sc);   /* backdrop = what is already in d */
+
+/* ---- on-screen keyboard (components/osk.cpp) --------------------------------------------------------------------------------- */
+void osk_init();
+void osk_reset();                                      /* hides it at once (an app opens or closes, the window is dragged) */
+void osk_update(uint32_t now);                         /* slide animation, key repeat; fills the osk_* fields of the scene */
+int osk_busy(uint32_t now);
+int osk_hit(int vx, int vy);                           /* the point is on the keyboard panel (and the keyboard is up) */
+void osk_pointer(int type, int vx, int vy, uint32_t t);  /* EV_POINTER_* of a gesture the keyboard owns */
+int osk_pan();                                         /* what is drawn right now */
+Rect osk_zone();                                       /* everything the keyboard (and a key preview) can touch */
+void draw_osk(Surface& d, const Rect& clip, const Scene& sc);
+/* tests: centre (viewport px) of a key of the current layout. what >= 0: the key that types that character or sends that key code;
+   OSK_KEY_*: a function key. 1 when the key exists. */
+enum { OSK_KEY_SHIFT = -1, OSK_KEY_BACK = -2, OSK_KEY_ENTER = -3, OSK_KEY_HANDLE = -4, OSK_KEY_CTRL = -5, OSK_KEY_PAGE0 = -10 /* - page */ };
+int osk_key_center(int what, int* cx, int* cy);
+int osk_state(int* mode, int* page, int* shift, int* ctrl);
+/* tests: what the Files app shows (gui/apps/files.cpp) */
+struct FilesTestInfo
+{
+    char path[192];
+    int page, nvis, ntotal, overlay, dialog, sheet_n;
+    int lscroll, lmax, vscroll, vmax;
+    int dlg_x, dlg_y, dlg_w, dlg_h;         /* the dialog card, viewport px */
+    char field[64], err[64], toast[64], dmsg[200];
+    int toast_on, vlen, vrows, vhex, hidden, sort;
+    int nin;
+    char iv[8][100];
+};
+void files_test_info(FilesTestInfo* out);
+int files_test_row(int k, char* name, int cap, int* type);   /* visible row k: 1 when it exists */
+int settings_test_page();                                    /* the open Settings page (-1 = the list); it is kept while the app is closed */
 Rect cc_rect(int p_q16);                               /* visible part of the control centre */
 int cc_height_q6();
 void draw_navbar(Surface& d, const Rect& clip, const Scene& sc);

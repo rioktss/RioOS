@@ -71,6 +71,8 @@ int input_pump();
 /* shell side: a key typed on a keyboard waits (after input_pump) / take it */
 int input_key_pending();
 int input_key_pop(char* out);
+/* Ctrl+C / Ctrl+Z while a command runs: keys for which filter() returns non-zero are consumed, the rest stay queued in order */
+void input_key_filter(int (*filter)(int));
 
 /* the last mode hotkey pressed (INPUT_KEY_VT_*), 0 when none; reading clears it */
 int input_take_hotkey();

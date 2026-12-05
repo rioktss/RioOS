@@ -44,6 +44,37 @@ extern PlatTime time_now;
 extern int term_ok, term_cols, term_rows;
 extern uint32_t term_gen;
 extern int terminal_requested, last_term_key, no_display;
+extern int term_key_n, term_keys[64];          /* every key plat_term_key received since reset() (first 64) */
+/* the fake VFS (a small in-memory tree, rebuilt by reset() / fs_reset()) */
+extern int fs_ro;                              /* every change fails with -30 */
+extern int fs_io_fail;                         /* the next N changes fail with -5 */
+extern unsigned fs_mutations, fs_list_calls, fs_read_calls;
+extern char fs_last_removed[192];              /* path given to the last successful plat_fs_remove */
+/* the settings file (kept across reset(); prefs_clear() deletes it) */
+extern char prefs_data[4096];
+extern int prefs_len;                          /* -1: no file */
+extern int prefs_fail;                         /* plat_prefs_write fails while non zero */
+extern unsigned prefs_write_calls, prefs_read_calls;
+void prefs_clear();
+extern int tz_set;                             /* the zone the GUI last handed to plat_set_tz_minutes (starts at the machine's 420) */
+extern unsigned tz_set_calls;
+/* the fake sound card: a 4 slot stream that drains in real (fake clock) time and records what it was given */
+extern int audio_present;                      /* plat_audio_open succeeds */
+extern int audio_open_now;
+extern unsigned audio_opens, audio_closes, audio_writes;
+extern unsigned long long audio_frames;        /* frames written since audio_reset() */
+extern int audio_peak;                         /* largest |sample| written */
+extern int audio_rate, audio_channels, audio_period;
+extern int audio_capture_n;                    /* left channel samples captured (first 1 << 18) */
+extern short audio_capture[1 << 18];
+void audio_reset();
+int audio_zero_crossings(int from, int to);    /* sign changes of the captured left channel in [from, to) */
+void fs_reset();
+int fs_exists(const char* path);               /* 1 when the path resolves (links followed) */
+int fs_kind(const char* path);                 /* PFS_* of the entry itself, -1 when missing */
+long long fs_size_of(const char* path);        /* -1 when missing */
+int fs_child_total(const char* path);          /* number of entries, -1 when missing */
+void fs_poke(const char* path, int type, const char* text);   /* create / replace a file (type PFS_FILE) or a folder (PFS_DIR) as if another program did */
 void set_frame_buffer(int w, int h);
 uint32_t* frame_buffer();
 void reset();

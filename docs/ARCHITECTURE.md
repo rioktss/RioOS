@@ -381,3 +381,35 @@ them to the shell key queue or to the GUI (`input_set_sink`); the mode hotkeys (
 from the shell thread's idle hooks (`display_idle()` at most every 8 ms, 100 Hz timer clock for animations), so no interrupt is masked
 to render and the UART shell keeps working in every mode. The compositor diffs scenes and flushes dirty rows only.
 Design, audit table, memory use, limits and tests: [GUI.md](./GUI.md).
+
+## On-screen keyboard and Files app (v1.16.0)
+
+Both live entirely inside `gui/` and add no kernel behaviour outside it.
+
+**On-screen keyboard** (`gui/components/osk.cpp`). It is a *system overlay* of the GUI compositor, not part of any app: it is drawn after the app
+window and below the control centre, lock screen and navigation bar, and it hands what is tapped to the app in front as ordinary `EV_KEY` events
+(through the same `on_event` that the physical keyboard uses), so a text field needs no touch-specific code. An app asks with `app_keyboard_show(mode,
+focus_rect)` (mode: text / number / terminal) and releases with `app_keyboard_hide()`; the system slides the panel in and pans the window up by just
+enough to keep `focus_rect` visible (adjustPan, so no app is relaid out). Touches that start on the panel are owned by it until the finger lifts
+(`gui_event.cpp` drag ownership), key repeat (Backspace, arrows) is driven by `osk_update(now)` from the frame, and the overlay can be switched off in
+Settings (`app_keyboard_set_enabled`). The keyboard has no allocation of its own (fixed key tables); while it is hidden it draws nothing.
+
+**Files app** (`gui/apps/files.cpp`) and the **VFS hooks**. The GUI must not call kernel file system code directly (the host tests run the GUI
+off target), so `include/gui/platform.h` has a small VFS interface - `plat_fs_list`, `plat_fs_stat`, `plat_fs_read`, `plat_fs_mkdir`, `plat_fs_create`,
+`plat_fs_rename`, `plat_fs_remove`, `plat_fs_space` with errno-style results (`PFS_E_*`). `gui/core/platform_kernel.cpp` implements them on the kernel
+file system API (`fs_resolve`, `fs_get_child(_count)`, `fs_lstat_path`, `fs_read_file`, `fs_mkdir`, `fs_touch`, `fs_rename`, `fs_rm`, `fs_rm_recursive`,
+`fs_total_sectors` / `fs_used_sectors`) and `tests/gui_host_platform.cpp` implements them on a fake tree. Because the GUI runs on the shell thread it acts
+with the logged-in shell user's permissions, so the VFS permission checks, journal and read-only handling apply exactly as for `mv` and `rm`; the app only
+maps the error codes to messages. Reads allocate a temporary buffer of at most 1 MiB (larger files are refused with `PFS_E_FBIG`) with `plat_alloc` and
+free it before returning; the listing is capped at 400 entries and folders are re-read after every change. Details, limits and tests: [GUI.md](./GUI.md).
+
+## Sound, settings and the pump hook (v1.17.0)
+
+**Sound.** `drivers/virtio_snd.cpp` gained a non-blocking stream API (`snd_stream_open/write/free_slots/close`: four 4 KiB slots; the free-slot call returns -1 when there is no stream or the queue broke, so a vanished device is noticed). The GUI reaches it through `plat_audio_*` in `include/gui/platform.h`; `gui/core/sound.cpp` synthesises the four GUI sounds into `int16_t` periods and writes as many as the device has free from `sound_tick()` once per frame, so rendering never waits for audio. The shell's `sound` command and the GUI share the device: the GUI opens the stream only while it plays and closes it 250 ms after the last write.
+
+**Settings.** `gui/core/prefs.cpp` owns `g_prefs` (all user choices, including the alarm list), a tolerant text parser / serialiser for `~/.config/rioos/gui.conf` and the time zone table. Reading and writing go through `plat_prefs_read/write`, implemented on the kernel file system with the shell user's home (journaled `fs_write_data`). Writes are debounced (700 ms), skipped when the serialised text did not change, retried after 5 s when they fail, and flushed in `gui_stop()`. Dark mode is a compositor stage (`g_win` -> `g_win_light` per painted rectangle, CSS invert + hue-rotate in integer maths), brightness a multiply in the frame-buffer copy (no recomposition), the time zone goes to the kernel through `display_set_tz_minutes`.
+
+**Pump hook.** `include/idle_hook.h` is a one-function-pointer indirection (`pump_hook_set`, `pump_hook_run`) installed by `display_boot()` with `display_idle`. Console output (every 256 characters), `net_poll_once()` and the `sleep` command call `pump_hook_run()`, so the GUI is drawn while a long command is running although it is still the same thread. `display_idle()` refuses to run in an interrupt (`interrupt_in_irq()`), during a mode switch or re-entered, and is rate limited to one frame per 8 ms. Host tests never install a hook. Ctrl+C reaches a running command from three sources through one filter: `uart_poll_job_keys` -> `keyboard_poll_job_keys` -> `input_key_filter`.
+
+**Render caches.** A shadow (`ShadowSprite`) or home icon (`IconSprite`) that was drawn with the same arguments in the previous frame is kept as a premultiplied sprite and blitted; see [GUI.md](./GUI.md), *Render caches*.
+

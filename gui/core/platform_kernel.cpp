@@ -31,12 +31,14 @@
 #include "gui/platform.h"
 #include "console.h"
 #include "display_mode.h"
+#include "fs.h"
 #include "fb.h"
 #include "keyboard.h"
 #include "memory.h"
 #include "netstack.h"
 #include "page_alloc.h"
 #include "random.h"
+#include "security.h"
 #include "rtc.h"
 #include "smp.h"
 #include "timer.h"
@@ -198,6 +200,264 @@ void plat_sysinfo(PlatSysInfo* info)
     info->tz_minutes = display_tz_minutes();
     info->has_sound = snd_present();
 }
+
+/* ---- the VFS ---- */
+namespace
+{
+int fs_err(int r)
+{
+    switch (r)
+    {
+    case -13: return PFS_E_PERM;
+    case -30: return PFS_E_ROFS;
+    case -16: return PFS_E_BUSY;
+    case -1: return PFS_E_NOENT;
+    case -2: return PFS_E_EXIST;
+    case -3: return PFS_E_INVAL;          /* the root */
+    case -5: return PFS_E_INVAL;          /* bad destination */
+    case -4: return PFS_E_INVAL;          /* into itself */
+    default: return PFS_E_IO;
+    }
+}
+
+int pfs_type(int t) { return t == FS_DIR ? PFS_DIR : (t == FS_SYMLINK ? PFS_LINK : PFS_FILE); }
+
+int join_path(char* out, int cap, const char* dir, const char* name)
+{
+    int n = 0;
+    while (dir[n] && n < cap - 1) { out[n] = dir[n]; ++n; }
+    if (n == 0 || out[n - 1] != '/') { if (n < cap - 1) out[n++] = '/'; }
+    for (int i = 0; name[i]; ++i)
+    {
+        if (n >= cap - 1) return -1;
+        out[n++] = name[i];
+    }
+    out[n] = 0;
+    return 0;
+}
+}   // namespace
+
+int plat_fs_list(const char* path, PlatFsEntry* out, int cap, int* total)
+{
+    *total = 0;
+    int root = fs_get_root();
+    int dir = fs_resolve(path, root);
+    if (dir < 0) return PFS_E_NOENT;
+    if (fs_get_type(dir) != FS_DIR) return PFS_E_NOTDIR;
+    if (fs_check_access(dir, FS_ACCESS_READ) != 0) return PFS_E_PERM;
+    int count = fs_get_child_count(dir);
+    int n = 0;
+    *total = count;
+    for (int i = 0; i < count && n < cap; ++i)
+    {
+        int child = fs_get_child(dir, i);
+        if (child < 0) continue;
+        PlatFsEntry& e = out[n++];
+        copy_str(e.name, (int)sizeof(e.name), fs_get_name(child));
+        int t = fs_get_type(child);
+        e.type = (uint8_t)pfs_type(t);
+        e.link_dir = 0;
+        e.pad = 0;
+        e.items = 0;
+        e.size = 0;
+        if (t == FS_DIR)
+            e.items = (uint32_t)fs_get_child_count(child);
+        else if (t == FS_SYMLINK)
+        {
+            char full[192];
+            FsStat st;
+            if (join_path(full, (int)sizeof(full), path, e.name) == 0 && fs_stat_path(full, root, &st) == 0 && st.type == FS_DIR) e.link_dir = 1;
+        }
+        else
+            e.size = fs_file_size(child);
+    }
+    return n;
+}
+
+int plat_fs_stat(const char* path, PlatFsStat* st)
+{
+    int root = fs_get_root();
+    FsStat s;
+    if (fs_lstat_path(path, root, &s) != 0) return PFS_E_NOENT;
+    st->type = pfs_type((int)s.type);
+    st->mode = s.mode & 0777u;
+    st->uid = s.uid;
+    st->gid = s.gid;
+    st->size = s.size;
+    st->mtime = s.mtime;
+    st->items = 0;
+    st->target[0] = 0;
+    if (s.type == FS_DIR)
+    {
+        int id = fs_resolve(path, root);
+        if (id >= 0) st->items = (uint32_t)fs_get_child_count(id);
+    }
+    else if (s.type == FS_SYMLINK)
+    {
+        if (fs_readlink(path, root, st->target, (int)sizeof(st->target)) < 0) st->target[0] = 0;
+    }
+    return 0;
+}
+
+int plat_fs_read(const char* path, uint8_t* buf, int cap, int* n, uint64_t* total)
+{
+    *n = 0;
+    *total = 0;
+    int root = fs_get_root();
+    FsStat s;
+    if (fs_stat_path(path, root, &s) != 0) return PFS_E_NOENT;
+    if (s.type == FS_DIR) return PFS_E_ISDIR;
+    if (s.type != FS_FILE) return PFS_E_INVAL;
+    if (s.size > (1ull << 20)) return PFS_E_FBIG;
+    *total = s.size;
+    if (s.size == 0) return 0;
+    uint8_t* tmp = (uint8_t*)plat_alloc((unsigned long)s.size);
+    if (!tmp) return PFS_E_IO;
+    uint64_t got = 0;
+    int r = fs_read_file(path, root, tmp, s.size, &got);
+    if (r != 0)
+    {
+        plat_free(tmp);
+        return r == -13 ? PFS_E_PERM : PFS_E_IO;
+    }
+    int take = got > (uint64_t)cap ? cap : (int)got;
+    for (int i = 0; i < take; ++i) buf[i] = tmp[i];
+    plat_free(tmp);
+    *n = take;
+    *total = got;
+    return 0;
+}
+
+int plat_fs_mkdir(const char* path)
+{
+    int root = fs_get_root();
+    if (fs_resolve_nofollow(path, root) >= 0) return PFS_E_EXIST;
+    int r = fs_mkdir(path, root);
+    return r >= 0 ? 0 : fs_err(r);
+}
+
+int plat_fs_create(const char* path)
+{
+    int root = fs_get_root();
+    if (fs_resolve_nofollow(path, root) >= 0) return PFS_E_EXIST;
+    int r = fs_touch(path, root);
+    return r >= 0 ? 0 : fs_err(r);
+}
+
+int plat_fs_rename(const char* from, const char* to)
+{
+    int root = fs_get_root();
+    if (fs_resolve_nofollow(to, root) >= 0) return PFS_E_EXIST;
+    int r = fs_rename(from, to, root);
+    return r == 0 ? 0 : fs_err(r);
+}
+
+int plat_fs_remove(const char* path)
+{
+    int root = fs_get_root();
+    FsStat s;
+    if (fs_lstat_path(path, root, &s) != 0) return PFS_E_NOENT;
+    int r = s.type == FS_DIR ? fs_rm_recursive(path, root) : fs_rm(path, root);
+    return r == 0 ? 0 : fs_err(r);
+}
+
+void plat_fs_space(uint64_t* total_bytes, uint64_t* used_bytes)
+{
+    *total_bytes = fs_total_sectors() * 512ull;
+    *used_bytes = fs_used_sectors() * 512ull;
+}
+
+/* ---- settings file ---- */
+namespace
+{
+/* root keeps its settings in /root, everybody else in /home/<name> */
+int prefs_path(char* out, int cap, int dir_only)
+{
+    const char* u = security_username();
+    char home[64];
+    int n = 0;
+    if (!u || !u[0] || (u[0] == 'r' && u[1] == 'o' && u[2] == 'o' && u[3] == 't' && !u[4]))
+    {
+        const char* r = "/root";
+        while (r[n]) { home[n] = r[n]; ++n; }
+    }
+    else
+    {
+        const char* r = "/home/";
+        while (r[n]) { home[n] = r[n]; ++n; }
+        for (int i = 0; u[i] && n < 40; ++i) home[n++] = u[i];
+    }
+    home[n] = 0;
+    const char* tail = dir_only ? "/.config/rioos" : "/.config/rioos/gui.conf";
+    int m = 0;
+    while (home[m] && m < cap - 1) { out[m] = home[m]; ++m; }
+    for (int i = 0; tail[i] && m < cap - 1; ++i) out[m++] = tail[i];
+    out[m] = 0;
+    return m;
+}
+}   // namespace
+
+int plat_prefs_read(char* buf, int cap)
+{
+    if (cap < 2) return -1;
+    char path[128];
+    prefs_path(path, (int)sizeof(path), 0);
+    int root = fs_get_root();
+    FsStat st;
+    if (fs_stat_path(path, root, &st) != 0) return 0;
+    if (st.type != FS_FILE) return -1;
+    if (st.size == 0) return 0;
+    if (st.size > (uint64_t)(cap - 1)) return -2;
+    uint64_t got = 0;
+    int r = fs_read_file(path, root, (uint8_t*)buf, (uint64_t)(cap - 1), &got);
+    if (r != 0) return -3;
+    buf[got] = 0;
+    return (int)got;
+}
+
+int plat_prefs_write(const char* data, int len)
+{
+    if (len < 0) return -1;
+    char dir[128], path[128];
+    prefs_path(dir, (int)sizeof(dir), 1);
+    prefs_path(path, (int)sizeof(path), 0);
+    int root = fs_get_root();
+    if (fs_resolve(dir, root) < 0 && fs_mkdir_p(dir, root) < 0) return -1;
+    return fs_write_data(path, root, (const uint8_t*)data, (uint64_t)len) == 0 ? 0 : -2;
+}
+
+void plat_set_tz_minutes(int minutes)
+{
+    display_set_tz_minutes(minutes);
+}
+
+/* ---- sound ---- */
+int plat_audio_open(uint32_t* rate, int* channels, int* period_frames)
+{
+    if (!snd_present()) return -1;
+    static const uint32_t rates[2] = {44100U, 48000U};
+    for (int i = 0; i < 2; ++i)
+        for (uint32_t ch = 2; ch >= 1; --ch)
+            if (snd_stream_open(rates[i], ch) == SND_OK)
+            {
+                *rate = rates[i];
+                *channels = (int)ch;
+                *period_frames = (int)snd_stream_period_frames();
+                return 0;
+            }
+    return -2;
+}
+
+int plat_audio_free() { return snd_stream_free_slots(); }
+
+int plat_audio_write(const int16_t* pcm, int frames)
+{
+    int rc = snd_stream_write(pcm, (uint32_t)frames);
+    if (rc == SND_OK) return 0;
+    return rc == SND_E_BUSY ? 1 : -1;
+}
+
+void plat_audio_close() { snd_stream_close(); }
 
 void plat_request_terminal_mode()
 {

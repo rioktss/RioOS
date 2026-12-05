@@ -849,6 +849,7 @@ static void command_sleep(const char* argument)
     while (timer_millis() < end && !g_sleep_abort)
     {
         uart_poll_job_keys(sleep_key_filter);
+        display_idle();                     /* the GUI keeps running during `sleep` */
         (void)thread_idle_wait(1, end);     /* other tasks first, else wfi until the next tick (Ctrl+C is polled every tick) or `end` */
     }
     if (g_sleep_abort) { uart_puts("sleep: interrupted\r\n"); script_set_status(130); }

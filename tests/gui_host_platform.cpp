@@ -56,7 +56,49 @@ uint32_t term_gen = 1;
 int term_cols = 80, term_rows = 24;
 int terminal_requested;
 int last_term_key;
+int term_key_n, term_keys[64];
 int no_display;
+char prefs_data[4096];
+int prefs_len = -1;
+int prefs_fail;
+unsigned prefs_write_calls, prefs_read_calls;
+int tz_set = 420;
+unsigned tz_set_calls;
+int audio_present;
+int audio_open_now;
+unsigned audio_opens, audio_closes, audio_writes;
+unsigned long long audio_frames;
+int audio_peak;
+int audio_rate = 44100, audio_channels = 2, audio_period = 1024;
+int audio_capture_n;
+short audio_capture[1 << 18];
+static uint32_t audio_busy_until;      /* fake clock time at which everything handed over has been played */
+
+void prefs_clear()
+{
+    prefs_len = -1;
+    prefs_data[0] = 0;
+    prefs_fail = 0;
+    prefs_write_calls = prefs_read_calls = 0;
+}
+
+void audio_reset()
+{
+    audio_opens = audio_closes = audio_writes = 0;
+    audio_frames = 0;
+    audio_peak = 0;
+    audio_capture_n = 0;
+    audio_busy_until = 0;
+}
+
+int audio_zero_crossings(int from, int to)
+{
+    int n = 0;
+    if (to > audio_capture_n) to = audio_capture_n;
+    for (int i = from + 1; i < to; ++i)
+        if ((audio_capture[i - 1] < 0) != (audio_capture[i] < 0)) ++n;
+    return n;
+}
 
 void set_frame_buffer(int w, int h)
 {
@@ -79,8 +121,15 @@ void reset()
     term_ok = 1;
     terminal_requested = 0;
     last_term_key = 0;
+    term_key_n = 0;
     no_display = 0;
+    prefs_clear();
+    tz_set = 420;
+    tz_set_calls = 0;
+    audio_open_now = 0;
+    audio_reset();
     if (!fb_mem) set_frame_buffer(1024, 768);
+    fs_reset();
 }
 
 int load_assets(const char* path)
@@ -198,7 +247,12 @@ uint16_t plat_term_cell(int row, int col)
     return (uint16_t)((0x07u << 8) | ch);
 }
 
-void plat_term_key(int key) { host::last_term_key = key; }
+void plat_term_key(int key)
+{
+    host::last_term_key = key;
+    if (host::term_key_n < 64) host::term_keys[host::term_key_n] = key;
+    ++host::term_key_n;
+}
 void plat_term_scroll(int lines) { (void)lines; }
 void plat_term_resize(int cols, int rows)
 {
@@ -209,7 +263,7 @@ void plat_term_resize(int cols, int rows)
 void plat_sysinfo(PlatSysInfo* info)
 {
     memset(info, 0, sizeof(*info));
-    strcpy(info->kernel, "MyKernel 1.15.1 aarch64");
+    strcpy(info->kernel, "MyKernel 1.17.0 aarch64");
     strcpy(info->cpu, "cortex-a72");
     strcpy(info->gpu, "virtio-gpu 1024x768");
     strcpy(info->net, "virtio-net");
@@ -219,8 +273,521 @@ void plat_sysinfo(PlatSysInfo* info)
     info->uptime_s = 321;
     info->fb_w = host::fb_w;
     info->fb_h = host::fb_h;
-    info->tz_minutes = 420;
-    info->has_sound = 0;
+    info->tz_minutes = host::tz_set;
+    info->has_sound = host::audio_present;
+}
+
+
+/* ---- the fake VFS ---- */
+namespace host
+{
+int fs_ro, fs_io_fail;
+unsigned fs_mutations, fs_list_calls, fs_read_calls;
+char fs_last_removed[192];
+
+namespace
+{
+const int FN_MAX = 720;
+struct FNode
+{
+    int used;
+    char name[64];
+    int parent;
+    int type;
+    uint32_t mode, uid, gid;
+    uint64_t mtime;
+    uint64_t size;
+    unsigned char* data;
+    char target[96];
+};
+FNode fn[FN_MAX];
+
+long long days_from_civil(long long y, unsigned m, unsigned d)
+{
+    y -= m <= 2;
+    long long era = (y >= 0 ? y : y - 399) / 400;
+    unsigned yoe = (unsigned)(y - era * 400);
+    unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + (long long)doe - 719468;
+}
+
+uint64_t now_epoch()
+{
+    /* time_now is local time (UTC+7 here, see plat_sysinfo), the file system keeps UTC */
+    return (uint64_t)(days_from_civil(time_now.year, (unsigned)time_now.month, (unsigned)time_now.day) * 86400 + time_now.hour * 3600 +
+                      time_now.minute * 60 + time_now.second - 420 * 60);
+}
+
+int fn_new(const char* name, int parent, int type, uint32_t mode)
+{
+    for (int i = 0; i < FN_MAX; ++i)
+        if (!fn[i].used)
+        {
+            memset(&fn[i], 0, sizeof(fn[i]));
+            fn[i].used = 1;
+            strncpy(fn[i].name, name, 63);
+            fn[i].parent = parent;
+            fn[i].type = type;
+            fn[i].mode = mode;
+            fn[i].mtime = now_epoch();
+            return i;
+        }
+    return -1;
+}
+
+int fn_child(int dir, const char* name, int len)
+{
+    for (int i = 0; i < FN_MAX; ++i)
+        if (fn[i].used && fn[i].parent == dir && (int)strlen(fn[i].name) == len && memcmp(fn[i].name, name, (size_t)len) == 0) return i;
+    return -1;
+}
+
+/* walks `path` from the root; every component but (when !follow_last) the last follows links; -2 not found, -20 not a directory */
+int fn_walk(const char* path, int follow_last, int depth)
+{
+    if (depth > 8) return -2;
+    int cur = 0;
+    const char* p = path;
+    while (*p == '/') ++p;
+    while (*p)
+    {
+        const char* e = p;
+        while (*e && *e != '/') ++e;
+        int len = (int)(e - p);
+        const char* rest = e;
+        while (*rest == '/') ++rest;
+        int last = *rest == 0;
+        if (len == 1 && p[0] == '.') { p = rest; continue; }
+        if (len == 2 && p[0] == '.' && p[1] == '.') { cur = fn[cur].parent < 0 ? 0 : fn[cur].parent; p = rest; continue; }
+        if (fn[cur].type != PFS_DIR) return -20;
+        int c = fn_child(cur, p, len);
+        if (c < 0) return -2;
+        if (fn[c].type == PFS_LINK && (!last || follow_last))
+        {
+            char buf[256];
+            if (fn[c].target[0] == '/') snprintf(buf, sizeof(buf), "%s", fn[c].target);
+            else
+            {
+                /* relative to the directory holding the link */
+                char dirp[192];
+                dirp[0] = 0;
+                int chain[16], n = 0, x = fn[c].parent;
+                while (x > 0 && n < 16) { chain[n++] = x; x = fn[x].parent; }
+                for (int k = n - 1; k >= 0; --k) { strcat(dirp, "/"); strcat(dirp, fn[chain[k]].name); }
+                snprintf(buf, sizeof(buf), "%s/%s", dirp, fn[c].target);
+            }
+            c = fn_walk(buf, 1, depth + 1);
+            if (c < 0) return c;
+        }
+        cur = c;
+        p = rest;
+    }
+    return cur;
+}
+
+/* splits "/a/b/c" into the folder node of "/a/b" and the name "c" (normalised: no trailing slash) */
+int fn_split(const char* path, char* name, int cap)
+{
+    char tmp[256];
+    snprintf(tmp, sizeof(tmp), "%s", path);
+    int n = (int)strlen(tmp);
+    while (n > 1 && tmp[n - 1] == '/') tmp[--n] = 0;
+    char* slash = strrchr(tmp, '/');
+    if (!slash) return -22;
+    snprintf(name, (size_t)cap, "%s", slash + 1);
+    if (slash == tmp) return 0;
+    *slash = 0;
+    return fn_walk(tmp, 1, 0);
+}
+
+int fn_mut_check(int dir)
+{
+    if (fs_ro) return PFS_E_ROFS;
+    if (fn[dir].type != PFS_DIR) return PFS_E_NOTDIR;
+    if ((fn[dir].mode & 0200) == 0) return PFS_E_PERM;
+    if (fs_io_fail > 0) { --fs_io_fail; return PFS_E_IO; }
+    return 0;
+}
+
+void fn_free_tree(int id)
+{
+    for (int i = 0; i < FN_MAX; ++i)
+        if (fn[i].used && fn[i].parent == id && i != id) fn_free_tree(i);
+    free(fn[id].data);
+    memset(&fn[id], 0, sizeof(fn[id]));
+}
+
+int fn_is_under(int node, int anc)
+{
+    for (int x = node; x >= 0; x = fn[x].parent)
+    {
+        if (x == anc) return 1;
+        if (x == 0) break;
+    }
+    return 0;
+}
+
+void fn_text(int id, const char* text)
+{
+    free(fn[id].data);
+    size_t n = strlen(text);
+    fn[id].data = (unsigned char*)malloc(n + 1);
+    memcpy(fn[id].data, text, n + 1);
+    fn[id].size = n;
+}
+
+int fn_add_dir(const char* name, int parent, uint32_t mode) { return fn_new(name, parent, PFS_DIR, mode); }
+int fn_add_file(const char* name, int parent, const char* text, uint32_t mode)
+{
+    int id = fn_new(name, parent, PFS_FILE, mode);
+    if (id >= 0) fn_text(id, text);
+    return id;
+}
+int fn_add_bin(const char* name, int parent, int n, unsigned seed)
+{
+    int id = fn_new(name, parent, PFS_FILE, 0644);
+    if (id < 0) return id;
+    fn[id].data = (unsigned char*)malloc((size_t)n + 1);
+    for (int i = 0; i < n; ++i)
+    {
+        seed = seed * 1103515245u + 12345u;
+        fn[id].data[i] = (unsigned char)((i % 7 == 0) ? 0 : (seed >> 16));
+    }
+    fn[id].size = (uint64_t)n;
+    return id;
+}
+int fn_add_link(const char* name, int parent, const char* target)
+{
+    int id = fn_new(name, parent, PFS_LINK, 0777);
+    if (id >= 0) snprintf(fn[id].target, sizeof(fn[id].target), "%s", target);
+    return id;
+}
+}   // namespace
+
+void fs_reset()
+{
+    for (int i = 0; i < FN_MAX; ++i)
+        if (fn[i].used) free(fn[i].data);
+    memset(fn, 0, sizeof(fn));
+    fs_ro = fs_io_fail = 0;
+    fs_mutations = fs_list_calls = fs_read_calls = 0;
+    fs_last_removed[0] = 0;
+    fn[0].used = 1;
+    fn[0].type = PFS_DIR;
+    fn[0].mode = 0755;
+    fn[0].parent = -1;
+    fn[0].mtime = 1757000000;
+    int bin = fn_add_dir("bin", 0, 0755);
+    fn_add_bin("ls", bin, 4096, 1);
+    fn_add_bin("cat", bin, 2048, 2);
+    fn_add_bin("sh", bin, 8192, 3);
+    int etc = fn_add_dir("etc", 0, 0755);
+    fn_add_file("hostname", etc, "rioos\n", 0644);
+    fn_add_file("motd", etc, "Selamat datang di RioOS\nSemoga harimu menyenangkan.\n", 0644);
+    fn_add_file("passwd", etc, "root:x:0:0:root:/root:/bin/sh\n", 0600);
+    int home = fn_add_dir("home", 0, 0755);
+    int rio = fn_add_dir("rio", home, 0755);
+    fn[rio].uid = fn[rio].gid = 1000;
+    fn_add_file("catatan.txt", rio,
+                "Catatan RioOS\n"
+                "=============\n"
+                "\n"
+                "Baris pendek.\n"
+                "\tBaris dengan tab di depan.\n"
+                "Ini baris yang sangat panjang sekali supaya tampilan harus membungkusnya ke baris berikutnya di layar: 0123456789 0123456789 0123456789 0123456789 selesai.\n"
+                "Aksen: caf\xc3\xa9 \xe2\x82\xac 5\n"
+                "Baris 8\nBaris 9\nBaris 10\nBaris 11\nBaris 12\nBaris 13\nBaris 14\nBaris 15\nBaris 16\nBaris 17\nBaris 18\nBaris 19\nBaris 20\n"
+                "Baris 21\nBaris 22\nBaris 23\nBaris 24\nBaris 25\nBaris 26\nBaris 27\nBaris 28\nBaris 29\nBaris 30\nBaris terakhir tanpa newline",
+                0644);
+    fn_add_file("todo.md", rio, "# Todo\n- [x] keyboard layar\n- [ ] app Files\n", 0644);
+    fn_add_file(".profile", rio, "export PS1='$ '\n", 0644);
+    fn_add_file("kosong.txt", rio, "", 0644);
+    int foto = fn_add_dir("foto", rio, 0755);
+    fn_add_bin("a.png", foto, 900, 11);
+    fn_add_bin("b.png", foto, 1500, 12);
+    fn_add_bin("c.jpg", foto, 2600, 13);
+    fn_add_bin("data.bin", rio, 300, 7);
+    int log = fn_new("besar.log", rio, PFS_FILE, 0644);
+    {
+        const int N = 70000;
+        fn[log].data = (unsigned char*)malloc(N + 1);
+        for (int i = 0; i < N; ++i) fn[log].data[i] = (i % 40 == 39) ? '\n' : (unsigned char)('a' + (i % 26));
+        fn[log].size = N;
+    }
+    int iso = fn_new("raksasa.iso", rio, PFS_FILE, 0644);
+    fn[iso].size = 2u * 1024 * 1024;
+    fn_add_link("tautan", rio, "/etc");
+    fn_add_link("pintas", rio, "/etc/hostname");
+    fn_add_link("rusak", rio, "/nope");
+    fn_add_dir("tmp", 0, 01777);
+    int big = fn_add_dir("big", 0, 0755);
+    for (int i = 0; i < 420; ++i)
+    {
+        char nm[32];
+        snprintf(nm, sizeof(nm), "f%03d.txt", i);
+        fn_add_file(nm, big, "0123456789", 0644);
+    }
+    int locked = fn_add_dir("locked", 0, 0);
+    fn_add_file("rahasia", locked, "x", 0600);
+    int prot = fn_add_dir("protected", 0, 0555);
+    fn_add_file("tetap.txt", prot, "tidak boleh dihapus\n", 0644);
+}
+
+int fs_exists(const char* path) { return fn_walk(path, 1, 0) >= 0; }
+int fs_kind(const char* path)
+{
+    int id = fn_walk(path, 0, 0);
+    return id < 0 ? -1 : fn[id].type;
+}
+long long fs_size_of(const char* path)
+{
+    int id = fn_walk(path, 0, 0);
+    return id < 0 ? -1 : (long long)fn[id].size;
+}
+int fs_child_total(const char* path)
+{
+    int id = fn_walk(path, 1, 0);
+    if (id < 0 || fn[id].type != PFS_DIR) return -1;
+    int n = 0;
+    for (int i = 0; i < FN_MAX; ++i)
+        if (fn[i].used && fn[i].parent == id && i != id) ++n;
+    return n;
+}
+void fs_poke(const char* path, int type, const char* text)
+{
+    char name[64];
+    int dir = fn_split(path, name, (int)sizeof(name));
+    if (dir < 0) return;
+    int id = fn_child(dir, name, (int)strlen(name));
+    if (id < 0) id = fn_new(name, dir, type, type == PFS_DIR ? 0755 : 0644);
+    if (id >= 0 && type == PFS_FILE) fn_text(id, text ? text : "");
+}
+}   // namespace host
+
+int plat_fs_list(const char* path, PlatFsEntry* out, int cap, int* total)
+{
+    using namespace host;
+    ++fs_list_calls;
+    *total = 0;
+    int dir = fn_walk(path, 1, 0);
+    if (dir < 0) return PFS_E_NOENT;
+    if (fn[dir].type != PFS_DIR) return PFS_E_NOTDIR;
+    if ((fn[dir].mode & 0400) == 0) return PFS_E_PERM;
+    int n = 0, all = 0;
+    for (int i = 0; i < FN_MAX; ++i)
+    {
+        if (!fn[i].used || fn[i].parent != dir || i == dir) continue;
+        ++all;
+        if (n >= cap) continue;
+        PlatFsEntry& e = out[n++];
+        memset(&e, 0, sizeof(e));
+        strncpy(e.name, fn[i].name, 63);
+        e.type = (uint8_t)fn[i].type;
+        if (fn[i].type == PFS_DIR)
+        {
+            int c = 0;
+            for (int k = 0; k < FN_MAX; ++k)
+                if (fn[k].used && fn[k].parent == i && k != i) ++c;
+            e.items = (uint32_t)c;
+        }
+        else if (fn[i].type == PFS_FILE)
+            e.size = fn[i].size;
+        else
+        {
+            char full[256];
+            snprintf(full, sizeof(full), "%s%s%s", path, path[strlen(path) - 1] == '/' ? "" : "/", fn[i].name);
+            int t = fn_walk(full, 1, 0);
+            e.link_dir = t >= 0 && fn[t].type == PFS_DIR;
+        }
+    }
+    *total = all;
+    return n;
+}
+
+int plat_fs_stat(const char* path, PlatFsStat* st)
+{
+    using namespace host;
+    int id = fn_walk(path, 0, 0);
+    if (id < 0) return PFS_E_NOENT;
+    memset(st, 0, sizeof(*st));
+    st->type = fn[id].type;
+    st->mode = fn[id].mode & 0777u;
+    st->uid = fn[id].uid;
+    st->gid = fn[id].gid;
+    st->size = fn[id].size;
+    st->mtime = fn[id].mtime;
+    if (fn[id].type == PFS_DIR)
+        for (int k = 0; k < FN_MAX; ++k)
+            if (fn[k].used && fn[k].parent == id && k != id) ++st->items;
+    if (fn[id].type == PFS_LINK) snprintf(st->target, sizeof(st->target), "%s", fn[id].target);
+    return 0;
+}
+
+int plat_fs_read(const char* path, uint8_t* buf, int cap, int* n, uint64_t* total)
+{
+    using namespace host;
+    ++fs_read_calls;
+    *n = 0;
+    *total = 0;
+    int id = fn_walk(path, 1, 0);
+    if (id < 0) return PFS_E_NOENT;
+    if (fn[id].type == PFS_DIR) return PFS_E_ISDIR;
+    if (fn[id].size > (1u << 20)) return PFS_E_FBIG;
+    *total = fn[id].size;
+    int take = fn[id].size > (uint64_t)cap ? cap : (int)fn[id].size;
+    if (take > 0 && fn[id].data) memcpy(buf, fn[id].data, (size_t)take);
+    *n = take;
+    return 0;
+}
+
+static int host_create(const char* path, int type)
+{
+    using namespace host;
+    char name[64];
+    int dir = fn_split(path, name, (int)sizeof(name));
+    if (dir < 0) return dir == -2 ? PFS_E_NOENT : dir;
+    if (!name[0] || strcmp(name, ".") == 0 || strcmp(name, "..") == 0) return PFS_E_INVAL;
+    if (fn_child(dir, name, (int)strlen(name)) >= 0) return PFS_E_EXIST;
+    int r = fn_mut_check(dir);
+    if (r) return r;
+    if (fn_new(name, dir, type, type == PFS_DIR ? 0755 : 0644) < 0) return PFS_E_IO;
+    ++fs_mutations;
+    return 0;
+}
+
+int plat_fs_mkdir(const char* path) { return host_create(path, PFS_DIR); }
+int plat_fs_create(const char* path) { return host_create(path, PFS_FILE); }
+
+int plat_fs_rename(const char* from, const char* to)
+{
+    using namespace host;
+    int src = fn_walk(from, 0, 0);
+    if (src < 0) return PFS_E_NOENT;
+    if (src == 0) return PFS_E_INVAL;
+    char name[64];
+    int dir = fn_split(to, name, (int)sizeof(name));
+    if (dir < 0) return dir == -2 ? PFS_E_NOENT : dir;
+    if (!name[0] || strcmp(name, ".") == 0 || strcmp(name, "..") == 0) return PFS_E_INVAL;
+    if (fn_child(dir, name, (int)strlen(name)) >= 0) return PFS_E_EXIST;
+    if (fn_is_under(dir, src)) return PFS_E_INVAL;
+    int r = fn_mut_check(fn[src].parent);
+    if (r) return r;
+    r = fn_mut_check(dir);
+    if (r) return r;
+    memset(fn[src].name, 0, sizeof(fn[src].name));
+    strncpy(fn[src].name, name, 63);
+    fn[src].parent = dir;
+    ++fs_mutations;
+    return 0;
+}
+
+int plat_fs_remove(const char* path)
+{
+    using namespace host;
+    int id = fn_walk(path, 0, 0);
+    if (id < 0) return PFS_E_NOENT;
+    if (id == 0) return PFS_E_INVAL;
+    int r = fn_mut_check(fn[id].parent);
+    if (r) return r;
+    snprintf(fs_last_removed, sizeof(fs_last_removed), "%s", path);
+    fn_free_tree(id);
+    ++fs_mutations;
+    return 0;
+}
+
+void plat_fs_space(uint64_t* total_bytes, uint64_t* used_bytes)
+{
+    using namespace host;
+    uint64_t used = 1u << 20;
+    for (int i = 0; i < FN_MAX; ++i)
+        if (fn[i].used && fn[i].type == PFS_FILE) used += (fn[i].size + 511) / 512 * 512;
+    *total_bytes = 64ull << 20;
+    *used_bytes = used;
+}
+
+int plat_prefs_read(char* buf, int cap)
+{
+    ++host::prefs_read_calls;
+    if (host::prefs_len < 0) return 0;
+    if (host::prefs_len > cap - 1) return -2;
+    memcpy(buf, host::prefs_data, (size_t)host::prefs_len);
+    buf[host::prefs_len] = 0;
+    return host::prefs_len;
+}
+
+int plat_prefs_write(const char* data, int len)
+{
+    ++host::prefs_write_calls;
+    if (host::prefs_fail) return -2;
+    if (len < 0 || len >= (int)sizeof(host::prefs_data)) return -1;
+    memcpy(host::prefs_data, data, (size_t)len);
+    host::prefs_data[len] = 0;
+    host::prefs_len = len;
+    return 0;
+}
+
+void plat_set_tz_minutes(int minutes)
+{
+    host::tz_set = minutes;
+    ++host::tz_set_calls;
+}
+
+int plat_audio_open(uint32_t* rate, int* channels, int* period_frames)
+{
+    if (!host::audio_present) return -1;
+    if (host::audio_open_now) return -3;
+    host::audio_open_now = 1;
+    ++host::audio_opens;
+    host::audio_busy_until = host::now_ms;
+    *rate = (uint32_t)host::audio_rate;
+    *channels = host::audio_channels;
+    *period_frames = host::audio_period;
+    return 0;
+}
+
+static int audio_inflight()
+{
+    int32_t left = (int32_t)(host::audio_busy_until - host::now_ms);
+    if (left <= 0) return 0;
+    int period_ms = host::audio_period * 1000 / host::audio_rate;
+    if (period_ms < 1) period_ms = 1;
+    return (left + period_ms - 1) / period_ms;
+}
+
+int plat_audio_free()
+{
+    if (!host::audio_open_now) return -1;
+    int f = 4 - audio_inflight();
+    return f < 0 ? 0 : f;
+}
+
+int plat_audio_write(const int16_t* pcm, int frames)
+{
+    if (!host::audio_open_now) return -1;
+    if (frames <= 0 || frames > host::audio_period) return -2;
+    if (plat_audio_free() == 0) return 1;
+    int period_ms = frames * 1000 / host::audio_rate;
+    if (period_ms < 1) period_ms = 1;
+    if ((int32_t)(host::audio_busy_until - host::now_ms) < 0) host::audio_busy_until = host::now_ms;
+    host::audio_busy_until += (uint32_t)period_ms;
+    ++host::audio_writes;
+    host::audio_frames += (unsigned long long)frames;
+    for (int i = 0; i < frames; ++i)
+    {
+        int v = pcm[i * host::audio_channels];
+        if (host::audio_capture_n < (1 << 18)) host::audio_capture[host::audio_capture_n++] = (short)v;
+        if (v < 0) v = -v;
+        if (v > host::audio_peak) host::audio_peak = v;
+    }
+    return 0;
+}
+
+void plat_audio_close()
+{
+    if (!host::audio_open_now) return;
+    host::audio_open_now = 0;
+    ++host::audio_closes;
 }
 
 void plat_request_terminal_mode() { host::terminal_requested = 1; }

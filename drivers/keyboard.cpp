@@ -58,6 +58,22 @@ static int inject_pop(char* out)
     return 1;
 }
 
+void keyboard_poll_job_keys(int (*filter)(int))
+{
+    if (!filter) return;
+    input_pump();
+    uint32_t n = (inject_head + KEY_INJECT_SIZE - inject_tail) % KEY_INJECT_SIZE;
+    for (; n > 0; --n)                  /* rotate the injected keys once (order kept, filtered keys dropped) */
+    {
+        uint8_t c = inject_ring[inject_tail];
+        inject_tail = (inject_tail + 1U) % KEY_INJECT_SIZE;
+        if (filter(c)) continue;
+        inject_ring[inject_head] = c;
+        inject_head = (inject_head + 1U) % KEY_INJECT_SIZE;
+    }
+    input_key_filter(filter);
+}
+
 int keyboard_try_getc(char* out)
 {
     if (!out) return 0;

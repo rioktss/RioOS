@@ -54,9 +54,10 @@ void draw_navbar(Surface& d, const Rect& clip, const Scene& sc)
     if (!sc.nav_on || sc.nav_op <= 0) return;
     int x, y, w, h;
     pill_geometry(sc, &x, &y, &w, &h);
-    Color c = sc.nav_active ? rgb(255, 255, 255) : rgbp(255, 255, 255, 60);
+    int dark_pill = comp_light_window_up();                       /* light application window: a white pill would vanish */
+    Color c = dark_pill ? (sc.nav_active ? rgb(32, 33, 36) : rgbp(32, 33, 36, 60)) : (sc.nav_active ? rgb(255, 255, 255) : rgbp(255, 255, 255, 60));
     if (sc.nav_op < 255) c = color_scale(c, (uint32_t)sc.nav_op);
-    if (sc.nav_dim > 0) c = color_scale(c, (uint32_t)(255 - sc.nav_dim * 235 / 255));
+    if (sc.nav_dim > 0 && !dark_pill) c = color_scale(c, (uint32_t)(255 - sc.nav_dim * 235 / 255));
     fill_rrect(d, x, y, w, h, h / 2, h / 2, paint_solid(c), &clip);
 }
 

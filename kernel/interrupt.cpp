@@ -323,6 +323,11 @@ void interrupt_idle()
     smp_idle_wait();        /* several CPUs: sleep until the next tick instead of burning a CPU (no-op otherwise) */
 }
 
+int interrupt_in_irq()
+{
+    return irq_depth != 0U;
+}
+
 int interrupt_cpu_irq_enabled()
 {
     uint64_t daif;

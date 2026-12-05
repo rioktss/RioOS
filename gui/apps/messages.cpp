@@ -584,6 +584,7 @@ void open_chat(int idx, uint32_t now)
     s_chat[idx].unread = 0;
     s_page = 1;
     s_focus = 2;
+    app_keyboard_hide();                    /* the keyboard comes up when the message field is touched */
     s_caret_on = 1;
     s_caret_t = now;
     s_pop_t0 = now;
@@ -595,6 +596,7 @@ void back_list(uint32_t now)
 {
     s_page = 0;
     s_focus = 0;
+    app_keyboard_hide();
     s_caret_t = now;
     refilter();
     list_update_scroll();
@@ -637,16 +639,12 @@ void activate(int id, uint32_t now)
     switch (id)
     {
     case H_SEARCHBTN:
-        s_focus = 1;
-        s_caret_on = 1;
-        s_caret_t = now;
-        app_invalidate_all();
-        break;
     case H_SEARCHBAR:
         s_focus = 1;
         s_caret_on = 1;
         s_caret_t = now;
         app_invalidate_all();
+        app_keyboard_show(KB_TEXT, ui_rect_q6(CSS(16), CSS(SEARCH_Y), CSS(688), CSS(52)));
         break;
     case H_FAB:
         s_alert = 1;
@@ -662,6 +660,7 @@ void activate(int id, uint32_t now)
         s_caret_on = 1;
         s_caret_t = now;
         app_invalidate_all();
+        app_keyboard_show(KB_TEXT, ui_rect_q6(CSS(8), CSS(BAR_Y + 8), CSS(642), CSS(54)));
         break;
     case H_SEND:
         send_msg(now);
@@ -697,6 +696,7 @@ int on_key(int key, uint32_t now)
         if (s_focus)
         {
             s_focus = 0;
+            app_keyboard_hide();
             app_invalidate_all();
             return 1;
         }
@@ -798,7 +798,11 @@ int on_event(const Event& e)
         if (id >= H_ROW || id == H_LIST || id == H_MSGS)
         {
             if (id >= H_ROW && hit_control(e.x, e.y) == id) activate(id, now);
-            else if (s_page == 0 && s_focus == 1 && id == H_LIST) s_focus = 0;
+            else if (s_page == 0 && s_focus == 1 && id == H_LIST)
+            {
+                s_focus = 0;
+                app_keyboard_hide();
+            }
             return 1;
         }
         if (in && hit_control(e.x, e.y) == id) activate(id, now);
@@ -826,6 +830,7 @@ void on_open()
     s_press_in = 0;
     s_alert = 0;
     s_focus = 0;
+    app_keyboard_hide();
     s_caret_on = 1;
     s_caret_t = now;
     s_pop_t0 = now - 1000;

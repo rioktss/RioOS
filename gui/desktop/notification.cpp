@@ -33,6 +33,11 @@
 
 namespace gui {
 
+namespace
+{
+ShadowSprite g_cc_shadow;                /* the shadow of the closed panel (and of the fully open one) does not change between frames */
+}
+
 int cc_height_q6() { return (int)(((long long)GUI_VIEW_H * 64 * 65) / 100); }
 
 Rect cc_rect(int p_q16)
@@ -94,7 +99,7 @@ void draw_control_center(Surface& d, const Rect& clip, const Scene& sc)
     }
 
     /* 2. shadow 0 15px 50px rgba(0,0,0,.35), only outside the panel */
-    shadow_rrect_outside(d, bx, by, bw, bh, radius, radius, 0, C6(15), C6(25), rgbp(0, 0, 0, 35), &shadow_area);
+    shadow_rrect_outside_cached(g_cc_shadow, d, bx, by, bw, bh, radius, radius, 0, C6(15), C6(25), rgbp(0, 0, 0, 35), &shadow_area);
 
     if (p == 0) return;
 

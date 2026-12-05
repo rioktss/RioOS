@@ -190,6 +190,21 @@ void fill_capsule(Surface& s, int x0, int y0, int x1, int y1, int width, Color c
 void shadow_rrect(Surface& s, int x, int y, int w, int h, int rx, int ry, int dx, int dy, int sigma, Color c, const Rect* clip);
 /* same, but only outside the box itself (the css box-shadow: nothing is painted under a translucent element) */
 void shadow_rrect_outside(Surface& s, int x, int y, int w, int h, int rx, int ry, int dx, int dy, int sigma, Color c, const Rect* clip);
+/* A shadow that does not change from frame to frame is kept as a small premultiplied sprite and blitted (the gaussian is the most
+   expensive thing the home screen draws). The first draw with a new set of arguments is direct, the second builds the sprite, the
+   following ones blit it: an animation (the arguments change every frame) never pays for a sprite. The result is pixel for pixel
+   what shadow_rrect_outside draws. When there is no memory for the sprite the shadow is drawn directly. */
+struct ShadowSprite
+{
+    Surface s;
+    int ox, oy;                 /* where the sprite goes in the destination (pixels) */
+    int key[12], pend[12];      /* what the sprite was built for / what the last direct draw was called with */
+    int valid, pend_valid, registered;
+};
+void shadow_rrect_outside_cached(ShadowSprite& sp, Surface& s, int x, int y, int w, int h, int rx, int ry, int dx, int dy, int sigma, Color c,
+                                 const Rect* clip);
+void shadow_sprites_free();     /* every sprite (the compositor shutting down) */
+unsigned shadow_sprite_hits();  /* blits of a finished sprite (tests) */
 /* alpha mask (A8) tinted with colour c, top-left at integer pixel (x, y) */
 void blit_mask(Surface& s, int x, int y, const uint8_t* a8, int w, int h, int stride, Color c, const Rect* clip);
 /* surface -> surface with source-over, whole pixels, opacity 0..255 */

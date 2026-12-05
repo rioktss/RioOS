@@ -23,6 +23,7 @@
  */
 
 #include "console.h"
+#include "idle_hook.h"
 #include "console_font.h"
 #include "fb.h"
 
@@ -77,6 +78,7 @@ static int param_count = 0;
 static int param_seen = 0;
 static int csi_private = 0;
 static int pending_bytes = 0;
+static int pump_bytes = 0;
 static int dirty = 1;
 static int bar_drawn = 0;
 static int attached = 0;        /* 1: the model is drawn on the frame buffer; 0: headless (the GUI owns the screen) */
@@ -561,6 +563,11 @@ void console_putc(char c)
     feed(c);
     touch();
     if (++pending_bytes >= CON_FLUSH_BYTES) console_flush();
+    if (++pump_bytes >= 256)            /* a long listing keeps the GUI alive (the hook is rate limited and thread aware) */
+    {
+        pump_bytes = 0;
+        pump_hook_run();
+    }
 }
 
 void console_write(const char* text)

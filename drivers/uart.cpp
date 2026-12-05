@@ -27,6 +27,7 @@
 #include "console.h"
 #include "random.h"
 #include "interrupt.h"
+#include "keyboard.h"
 
 #define UART_BASE 0x09000000ULL
 
@@ -226,6 +227,7 @@ void uart_poll_job_keys(int (*filter)(int))
         rx_ring[rx_head] = (uint8_t)c;
         rx_head = next;
     }
+    keyboard_poll_job_keys(filter);      /* the GUI Terminal and the USB / virtio keyboards break a running command the same way */
 }
 
 // TAMBAHAN BARU - FIX SHELL HANG

@@ -23,6 +23,7 @@
  */
 
 #include "netstack.h"
+#include "idle_hook.h"
 #include "virtio_net.h"
 #include "timer.h"
 #include "uart.h"
@@ -722,6 +723,7 @@ static int send_icmp_echo(uint32_t target, const uint8_t dst_mac[6], uint16_t id
 int net_poll_once()
 {
     if (!ready_state) return -19;
+    pump_hook_run();                    /* every network wait loop keeps the GUI moving (shell thread only, rate limited) */
 
     int len = virtio_net_receive(rx_frame, sizeof(rx_frame));
     if (len <= 0) return len;

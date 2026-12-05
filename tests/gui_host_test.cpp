@@ -147,6 +147,7 @@ static void go_home()
     drag(256, 765, 256, 300, 12);
     settle(1500);
 }
+enum { ICON_TERMINAL = 4, ICON_FILES = 5, ICON_PHONE = 6, ICON_MESSAGES = 7, ICON_CLOCK = 8, ICON_SETTINGS = 9 };
 static void open_icon(int idx)
 {
     Rect b = icon_box_q6(idx);
@@ -1480,7 +1481,7 @@ static void test_gestures()
         CHECK(!launcher_active());
     }
     /* an icon cannot be opened while another app runs: a second tap on the same spot goes to the app */
-    open_icon(5);
+    open_icon(ICON_PHONE);
     CHECK_EQ(manager_screen(), SCR_APP);
     const App* first = launcher_app();
     tap(60, 700);
@@ -1536,7 +1537,7 @@ static void test_apps()
 
     /* Terminal over the shell: available */
     host::term_ok = 1;
-    open_icon(4);
+    open_icon(ICON_TERMINAL);
     CHECK(launcher_app() == &app_terminal);
     CHECK_EQ(host::term_cols, 62);
     CHECK_EQ(host::term_rows, 42);
@@ -1558,7 +1559,7 @@ static void test_apps()
     /* Terminal over the shell: unavailable (no console) */
     host::term_ok = 0;
     host::last_term_key = 0;
-    open_icon(4);
+    open_icon(ICON_TERMINAL);
     CHECK(launcher_app() == &app_terminal);
     gui_input_key('x');
     gui_input_key(KEY_ENTER);
@@ -1573,7 +1574,7 @@ static void test_apps()
     host::term_ok = 1;
 
     /* Clock: stopwatch laps beyond the cap, then alarms beyond the cap */
-    open_icon(7);
+    open_icon(ICON_CLOCK);
     CHECK(launcher_app() == &app_clock);
     tap(192 + 0 * 1, 735);
     frames(500);
@@ -1610,7 +1611,7 @@ static void test_apps()
     go_home();
 
     /* Messages / Phone / Settings: typing, wheel, taps all over, no crash and still responsive */
-    const int idx[3] = {5, 6, 8};
+    const int idx[3] = {ICON_PHONE, ICON_MESSAGES, ICON_SETTINGS};
     for (int a = 0; a < 3; ++a)
     {
         open_icon(idx[a]);
@@ -1635,6 +1636,946 @@ static void test_apps()
         CHECK(manager_screen() == SCR_HOME || manager_screen() == SCR_LOCK);
     }
     CHECK_EQ(g_frame_bad, 0);
+    stop_gui();
+    CHECK_EQ(host::live_allocs, 0);
+}
+
+
+/* ---- 8b. on-screen keyboard -------------------------------------------------------------------------------------------------- */
+static void osk_tap_key(int what)
+{
+    int cx = 0, cy = 0;
+    CHECK(osk_key_center(what, &cx, &cy) != 0);
+    tap(cx, cy);
+}
+
+static void test_osk()
+{
+    host::reset();
+    CHECK_EQ(start_gui(), 0);
+    wait_ms(4000);
+    unlock();
+    host::term_ok = 1;
+    int mode = 0, page = 0, shift = 0, ctrl = 0;
+
+    /* Terminal: a tap on the window brings up the keyboard with the terminal row; the keys reach the shell */
+    open_icon(ICON_TERMINAL);
+    CHECK(!app_keyboard_visible());
+    CHECK_EQ(g_scene.osk_p, 0);
+    CHECK_EQ(g_scene.osk_pan, 0);
+    tap(256, 300);
+    frames(80);
+    CHECK(app_keyboard_visible());
+    CHECK(g_scene.osk_p > 0 && g_scene.osk_p < Q16_ONE);                 /* sliding up */
+    settle(500);
+    CHECK_EQ(g_scene.osk_p, Q16_ONE);
+    CHECK(osk_state(&mode, &page, &shift, &ctrl) != 0);
+    CHECK_EQ(mode, KB_TERMINAL);
+    CHECK_EQ(page, 0);
+    CHECK_EQ(g_scene.osk_pan, 0);                                        /* the cursor line is high up: no pan */
+    CHECK(osk_hit(256, 700) != 0);
+    CHECK(osk_hit(256, 100) == 0);
+    host::term_key_n = 0;
+    osk_tap_key('q');
+    CHECK_EQ(host::term_key_n, 1);
+    CHECK_EQ(host::term_keys[0], 'q');
+    osk_tap_key(OSK_KEY_SHIFT);                                          /* one shot capital */
+    osk_tap_key('a');
+    osk_tap_key('a');
+    CHECK_EQ(host::term_key_n, 3);
+    CHECK_EQ(host::term_keys[1], 'A');
+    CHECK_EQ(host::term_keys[2], 'a');
+    osk_tap_key(OSK_KEY_SHIFT);                                          /* two quick taps: caps lock */
+    osk_tap_key(OSK_KEY_SHIFT);
+    CHECK(osk_state(&mode, &page, &shift, &ctrl) != 0);
+    CHECK_EQ(shift, 2);
+    osk_tap_key('b');
+    osk_tap_key('c');
+    CHECK_EQ(host::term_keys[3], 'B');
+    CHECK_EQ(host::term_keys[4], 'C');
+    osk_tap_key(OSK_KEY_SHIFT);
+    osk_state(&mode, &page, &shift, &ctrl);
+    CHECK_EQ(shift, 0);
+    osk_tap_key(OSK_KEY_PAGE0 - 1);                                      /* ?123 */
+    osk_state(&mode, &page, &shift, &ctrl);
+    CHECK_EQ(page, 1);
+    osk_tap_key('7');
+    osk_tap_key('@');
+    osk_tap_key(OSK_KEY_PAGE0 - 2);                                      /* #+= */
+    osk_state(&mode, &page, &shift, &ctrl);
+    CHECK_EQ(page, 2);
+    osk_tap_key('|');
+    osk_tap_key('~');
+    osk_tap_key(OSK_KEY_PAGE0 - 0);                                      /* ABC */
+    osk_state(&mode, &page, &shift, &ctrl);
+    CHECK_EQ(page, 0);
+    CHECK_EQ(host::term_keys[5], '7');
+    CHECK_EQ(host::term_keys[6], '@');
+    CHECK_EQ(host::term_keys[7], '|');
+    CHECK_EQ(host::term_keys[8], '~');
+    int n = host::term_key_n;
+    osk_tap_key(OSK_KEY_CTRL);                                           /* sticky Ctrl: the next letter is a control code */
+    osk_state(&mode, &page, &shift, &ctrl);
+    CHECK_EQ(ctrl, 1);
+    osk_tap_key('c');
+    osk_state(&mode, &page, &shift, &ctrl);
+    CHECK_EQ(ctrl, 0);
+    CHECK_EQ(host::term_keys[n], 3);
+    osk_tap_key('c');
+    CHECK_EQ(host::term_keys[n + 1], 'c');
+    osk_tap_key(27);
+    osk_tap_key(9);
+    osk_tap_key(KEY_LEFT);
+    osk_tap_key(KEY_UP);
+    osk_tap_key(KEY_DOWN);
+    osk_tap_key(KEY_RIGHT);
+    osk_tap_key(' ');
+    osk_tap_key(OSK_KEY_ENTER);
+    {
+        const int want[8] = {27, 9, KEY_LEFT, KEY_UP, KEY_DOWN, KEY_RIGHT, ' ', KEY_ENTER};
+        for (int i = 0; i < 8; ++i) CHECK_EQ(host::term_keys[n + 2 + i], want[i]);
+    }
+    /* Backspace acts on press (once for a tap) and repeats while it is held */
+    n = host::term_key_n;
+    osk_tap_key(OSK_KEY_BACK);
+    CHECK_EQ(host::term_key_n, n + 1);
+    CHECK_EQ(host::term_keys[n], KEY_BACKSPACE);
+    int bx = 0, by = 0;
+    CHECK(osk_key_center(OSK_KEY_BACK, &bx, &by) != 0);
+    n = host::term_key_n;
+    ptr(bx, by, 1);
+    frames(1000);
+    int held = host::term_key_n - n;
+    CHECK(held >= 8 && held <= 14);
+    ptr(bx, by, 0);
+    frames(300);
+    CHECK_EQ(host::term_key_n, n + held);                                /* nothing more after the release */
+    /* sliding off a key cancels it; sliding to a neighbour moves the choice */
+    n = host::term_key_n;
+    int ax = 0, ay = 0, sx = 0, sy = 0;
+    CHECK(osk_key_center('a', &ax, &ay) != 0);
+    CHECK(osk_key_center('s', &sx, &sy) != 0);
+    ptr(ax, ay, 1);
+    frames(32);
+    ptr(sx, sy, 1);
+    frames(32);
+    ptr(sx, sy, 0);
+    frames(32);
+    CHECK_EQ(host::term_key_n, n + 1);
+    CHECK_EQ(host::term_keys[n], 's');
+    ptr(ax, ay, 1);
+    frames(32);
+    ptr(ax, 300, 1);                                                     /* up on the window: no key */
+    frames(32);
+    ptr(ax, 300, 0);
+    frames(32);
+    CHECK_EQ(host::term_key_n, n + 1);
+    /* a key press repaints only the keyboard zone (and the preview above it) */
+    {
+        unsigned p0 = host::present_calls;
+        ptr(ax, ay, 1);
+        frames(16);
+        CHECK(host::present_calls > p0);
+        const Rect lp = comp_last_present();
+        CHECK(lp.y >= osk_zone().y && rect_bottom(lp) <= GUI_VIEW_H);
+        ptr(ax, ay, 0);
+        frames(32);
+    }
+    /* the physical keyboard still works while the keyboard is up */
+    gui_input_key('z');
+    frames(50);
+    CHECK_EQ(host::last_term_key, 'z');
+    /* the handle hides it; the header button brings it back and takes it away */
+    osk_tap_key(OSK_KEY_HANDLE);
+    settle(500);
+    CHECK(!app_keyboard_visible());
+    CHECK_EQ(g_scene.osk_p, 0);
+    CHECK(osk_hit(256, 700) == 0);
+    tap(512 - 26, 22);
+    settle(400);
+    CHECK(app_keyboard_visible());
+    tap(512 - 26, 22);
+    settle(400);
+    CHECK(!app_keyboard_visible());
+    /* dragging the window away (navigation gesture) takes the keyboard with it, and it stays away */
+    tap(256, 300);
+    settle(400);
+    CHECK(app_keyboard_visible());
+    drag(256, 765, 256, 640, 4);
+    CHECK(!app_keyboard_visible());
+    CHECK_EQ(g_scene.osk_p, 0);
+    go_home();
+    CHECK_EQ(manager_screen(), SCR_HOME);
+    open_icon(ICON_TERMINAL);
+    CHECK(!app_keyboard_visible());
+    go_home();
+
+    /* Settings: the search field raises the keyboard, Enter / Esc / opening a page lowers it, the switch turns it off */
+    open_icon(ICON_SETTINGS);
+    CHECK_EQ(launcher_app(), &app_settings);
+    tap(16, 20);                                                         /* back arrow: a sub page left open by an earlier test closes */
+    settle(500);
+    tap(256, 59);
+    settle(400);
+    CHECK(app_keyboard_visible());
+    CHECK(osk_state(&mode, &page, &shift, &ctrl) != 0);
+    CHECK_EQ(mode, KB_TEXT);
+    CHECK_EQ(g_scene.osk_pan, 0);
+    osk_tap_key('s');
+    osk_tap_key('u');
+    gui_input_key(KEY_ESC);                                              /* clears the text */
+    frames(100);
+    CHECK(app_keyboard_visible());
+    gui_input_key(KEY_ESC);                                              /* leaves the field */
+    settle(400);
+    CHECK(!app_keyboard_visible());
+    tap(256, 59);
+    settle(400);
+    CHECK(app_keyboard_visible());
+    osk_tap_key(OSK_KEY_ENTER);                                          /* Enter with several matches: done typing */
+    settle(400);
+    CHECK(!app_keyboard_visible());
+    app_keyboard_set_enabled(0);
+    CHECK(!app_keyboard_enabled());
+    tap(256, 59);
+    settle(400);
+    CHECK(!app_keyboard_visible());
+    gui_input_key('w');                                                  /* physical keys keep working */
+    frames(100);
+    app_keyboard_set_enabled(1);
+    tap(256, 59);
+    settle(400);
+    CHECK(app_keyboard_visible());
+    tap(256, 300);                                                       /* an item: its page opens and the keyboard goes */
+    settle(900);
+    CHECK(!app_keyboard_visible());
+    go_home();
+
+    /* Messages: the message field is at the bottom, so the window is panned up above the keyboard */
+    open_icon(ICON_MESSAGES);
+    tap(16, 20);                                                         /* back arrow: a chat left open by an earlier test closes */
+    settle(500);
+    tap(256, 64);                                                        /* search bar */
+    settle(400);
+    CHECK(app_keyboard_visible());
+    CHECK_EQ(g_scene.osk_pan, 0);
+    gui_input_key(KEY_ESC);
+    settle(300);
+    CHECK(!app_keyboard_visible());
+    tap(256, 121);                                                       /* the first conversation */
+    settle(700);
+    CHECK(!app_keyboard_visible());
+    tap(200, 735);                                                       /* message field */
+    settle(500);
+    CHECK(app_keyboard_visible());
+    CHECK(g_scene.osk_pan > 150 && g_scene.osk_pan < 300);
+    {
+        int pan = g_scene.osk_pan;
+        osk_tap_key('h');
+        osk_tap_key('i');
+        osk_tap_key(OSK_KEY_ENTER);                                      /* sends */
+        settle(700);
+        CHECK(app_keyboard_visible());
+        CHECK_EQ(g_scene.osk_pan, pan);
+        CHECK_EQ(osk_pan(), pan);
+    }
+    gui_input_key(KEY_ESC);                                              /* hides the keyboard first, then goes back to the list */
+    settle(500);
+    CHECK(!app_keyboard_visible());
+    CHECK_EQ(g_scene.osk_pan, 0);
+    go_home();
+
+    /* Phone: the contact search field (third tab) raises the keyboard; Esc clears, Esc leaves, Enter is "done", a tap elsewhere lowers it */
+    open_icon(ICON_PHONE);
+    CHECK_EQ(manager_screen(), SCR_APP);
+    gui_input_key(KEY_ESC);                                              /* an earlier test may have left a call running: Esc ends it, the next Esc closes the app */
+    settle(900);
+    if (manager_screen() == SCR_APP)
+    {
+        gui_input_key(KEY_ESC);
+        settle(900);
+    }
+    CHECK_EQ(manager_screen(), SCR_HOME);
+    open_icon(ICON_PHONE);
+    CHECK_EQ(manager_screen(), SCR_APP);
+    CHECK(!app_keyboard_visible());
+    tap(427, 730);                                                       /* the Kontak tab */
+    settle(700);
+    CHECK(!app_keyboard_visible());
+    tap(GUI_LPX(360), GUI_LPX(100));                                     /* the search field */
+    settle(500);
+    CHECK(app_keyboard_visible());
+    CHECK(osk_state(&mode, &page, &shift, &ctrl) != 0);
+    CHECK_EQ(mode, KB_TEXT);
+    CHECK_EQ(g_scene.osk_pan, 0);                                        /* the field is at the top: no pan */
+    osk_tap_key('a');
+    osk_tap_key('n');
+    CHECK(app_keyboard_visible());
+    gui_input_key(KEY_ESC);                                              /* clears the text, the field keeps the focus */
+    frames(100);
+    CHECK(app_keyboard_visible());
+    gui_input_key(KEY_ESC);                                              /* leaves the field */
+    settle(400);
+    CHECK(!app_keyboard_visible());
+    tap(GUI_LPX(360), GUI_LPX(100));
+    settle(500);
+    CHECK(app_keyboard_visible());
+    osk_tap_key(OSK_KEY_ENTER);                                          /* done typing */
+    settle(400);
+    CHECK(!app_keyboard_visible());
+    tap(GUI_LPX(360), GUI_LPX(100));
+    settle(500);
+    CHECK(app_keyboard_visible());
+    tap(256, 30);                                                        /* a tap elsewhere in the app (the keyboard covers the tabs): the focus and the keyboard go */
+    settle(700);
+    CHECK(!app_keyboard_visible());
+    CHECK_EQ(g_scene.osk_pan, 0);
+    tap(GUI_LPX(360), GUI_LPX(100));
+    settle(500);
+    CHECK(app_keyboard_visible());
+    app_keyboard_set_enabled(0);                                         /* switched off: the field still takes the physical keyboard */
+    settle(400);
+    CHECK(!app_keyboard_visible());
+    gui_input_key('a');
+    frames(60);
+    CHECK(!app_keyboard_visible());
+    app_keyboard_set_enabled(1);
+    go_home();
+    CHECK_EQ(manager_screen(), SCR_HOME);
+
+    /* Clock: the alarm dialog uses the number pad for the time and the letter keys for the label */
+    open_icon(ICON_CLOCK);
+    tap(192, 735);                                                       /* alarm tab */
+    frames(600);
+    tap(474, 615);                                                       /* + */
+    settle(700);
+    CHECK(app_keyboard_visible());
+    CHECK(osk_state(&mode, &page, &shift, &ctrl) != 0);
+    CHECK_EQ(mode, KB_NUMBER);
+    osk_tap_key('0');
+    osk_tap_key('9');
+    osk_tap_key('3');
+    osk_tap_key('0');
+    tap(100, 135);                                                       /* the label field (dialog at the top left) */
+    settle(400);
+    CHECK(osk_state(&mode, &page, &shift, &ctrl) != 0);
+    CHECK_EQ(mode, KB_TEXT);
+    osk_tap_key('x');
+    osk_tap_key(OSK_KEY_ENTER);                                          /* saves and closes the dialog */
+    settle(700);
+    CHECK(!app_keyboard_visible());
+    go_home();
+    stop_gui();
+    CHECK_EQ(host::live_allocs, 0);
+}
+
+/* ---- 8b. Files app ------------------------------------------------------------------------------------------------------------ */
+static FilesTestInfo fi()
+{
+    FilesTestInfo i;
+    files_test_info(&i);
+    return i;
+}
+static int css(int v) { return GUI_LPX(v); }
+static int files_row_of(const char* name)
+{
+    for (int k = 0; k < 400; ++k)
+    {
+        char n[64];
+        int t;
+        if (!files_test_row(k, n, (int)sizeof(n), &t)) return -1;
+        if (!strcmp(n, name)) return k;
+    }
+    return -1;
+}
+static int files_row_y(int k)
+{
+    FilesTestInfo i = fi();
+    int root = !strcmp(i.path, "/");
+    return css(57 + (root ? 104 : 8) + k * 68 + 34) - i.lscroll / 64;
+}
+static void files_tap_row(const char* name)
+{
+    int k = files_row_of(name);
+    CHECK(k >= 0);
+    if (k < 0) return;
+    tap(256, files_row_y(k));
+    settle(400);
+}
+static void files_tap_rowmenu(const char* name)
+{
+    int k = files_row_of(name);
+    CHECK(k >= 0);
+    if (k < 0) return;
+    tap(css(686), files_row_y(k));
+    settle(400);
+}
+static void files_sheet_tap(int item)
+{
+    FilesTestInfo i = fi();
+    CHECK(i.sheet_n > item);
+    tap(256, css(1080 - 100 - 60 * i.sheet_n + 56 + 60 * item + 30));
+    settle(400);
+}
+static void files_dlg_ok()
+{
+    FilesTestInfo i = fi();
+    tap(i.dlg_x + i.dlg_w - css(72), i.dlg_y + i.dlg_h - css(46));
+    settle(400);
+}
+static void files_dlg_cancel()
+{
+    FilesTestInfo i = fi();
+    tap(i.dlg_x + i.dlg_w - css(176), i.dlg_y + i.dlg_h - css(46));
+    settle(400);
+}
+static void files_menu() { tap(css(692), css(28)); settle(400); }
+static void files_fab() { tap(css(672), css(1028)); settle(400); }
+static void files_back() { tap(css(24), css(28)); settle(400); }
+static void type_text(const char* s)
+{
+    for (; *s; ++s) gui_input_key(*s);
+    frames(60);
+}
+static void clear_field()
+{
+    for (int i = 0; i < 70; ++i) gui_input_key(KEY_BACKSPACE);
+    frames(60);
+}
+static void key(int k)
+{
+    gui_input_key(k);
+    settle(300);
+}
+static void files_name_row(int k, const char* want)
+{
+    char n[64];
+    int t = -1;
+    CHECK(files_test_row(k, n, (int)sizeof(n), &t) != 0);
+    CHECK(!strcmp(n, want));
+}
+
+static void test_files()
+{
+    host::reset();
+    CHECK_EQ(start_gui(), 0);
+    wait_ms(4000);
+    unlock();
+    CHECK(app_keyboard_enabled());
+    open_icon(ICON_FILES);
+    CHECK_EQ(launcher_app(), &app_files);
+    FilesTestInfo i = fi();
+    for (int n = 0; n < 12 && strcmp(i.path, "/"); ++n)
+    {
+        gui_input_key(KEY_BACKSPACE);
+        settle(200);
+        i = fi();
+    }
+    long base = host::live_allocs;
+    CHECK(!strcmp(i.path, "/"));
+    CHECK_EQ(i.page, 0);
+    CHECK_EQ(i.overlay, 0);
+    CHECK_EQ(i.nvis, 7);
+    {
+        const char* root_names[7] = {"big", "bin", "etc", "home", "locked", "protected", "tmp"};
+        for (int k = 0; k < 7; ++k)
+        {
+            files_name_row(k, root_names[k]);
+            char n[64];
+            int t = -1;
+            files_test_row(k, n, (int)sizeof(n), &t);
+            CHECK_EQ(t, PFS_DIR);
+        }
+    }
+    CHECK(host::fs_list_calls >= 1);
+
+    /* navigation: touch a folder to go in, the back arrow to go up, Backspace on the keyboard too */
+    files_tap_row("home");
+    i = fi();
+    CHECK(!strcmp(i.path, "/home"));
+    CHECK_EQ(i.nvis, 1);
+    files_tap_row("rio");
+    i = fi();
+    CHECK(!strcmp(i.path, "/home/rio"));
+    CHECK_EQ(i.nvis, 10);
+    {
+        const char* rio_names[10] = {"foto", "tautan", "besar.log", "catatan.txt", "data.bin", "kosong.txt", "pintas", "raksasa.iso", "rusak", "todo.md"};
+        for (int k = 0; k < 10; ++k) files_name_row(k, rio_names[k]);
+        char n[64];
+        int t = -1;
+        files_test_row(1, n, (int)sizeof(n), &t);
+        CHECK_EQ(t, PFS_LINK);
+    }
+    files_back();
+    CHECK(!strcmp(fi().path, "/home"));
+    files_back();
+    CHECK(!strcmp(fi().path, "/"));
+    files_back();                                                        /* at the root: nothing happens */
+    CHECK(!strcmp(fi().path, "/"));
+    files_tap_row("home");
+    files_tap_row("rio");
+    key(KEY_BACKSPACE);
+    CHECK(!strcmp(fi().path, "/home"));
+    files_tap_row("rio");
+    CHECK(!strcmp(fi().path, "/home/rio"));
+
+    /* menu: hidden files and the sort order */
+    files_menu();
+    i = fi();
+    CHECK_EQ(i.overlay, 1);
+    CHECK_EQ(i.sheet_n, 4);
+    files_sheet_tap(0);
+    i = fi();
+    CHECK_EQ(i.overlay, 0);
+    CHECK_EQ(i.hidden, 1);
+    CHECK_EQ(i.nvis, 11);
+    CHECK(i.toast_on != 0 && !strcmp(i.toast, "File tersembunyi ditampilkan"));
+    files_name_row(2, ".profile");
+    files_menu();
+    files_sheet_tap(0);
+    i = fi();
+    CHECK_EQ(i.hidden, 0);
+    CHECK_EQ(i.nvis, 10);
+    files_menu();
+    files_sheet_tap(1);
+    i = fi();
+    CHECK_EQ(i.sort, 1);
+    files_name_row(2, "raksasa.iso");
+    files_name_row(3, "besar.log");
+    files_name_row(4, "catatan.txt");
+    files_name_row(5, "data.bin");
+    files_menu();
+    files_sheet_tap(1);
+    CHECK_EQ(fi().sort, 0);
+    files_name_row(2, "besar.log");
+
+    /* sheets close by a tap on the scrim and by Esc */
+    files_menu();
+    CHECK_EQ(fi().overlay, 1);
+    tap(256, 100);
+    settle(300);
+    CHECK_EQ(fi().overlay, 0);
+    files_menu();
+    key(KEY_ESC);
+    CHECK_EQ(fi().overlay, 0);
+
+    /* viewer: text */
+    files_tap_row("catatan.txt");
+    i = fi();
+    CHECK_EQ(i.page, 1);
+    CHECK_EQ(i.vhex, 0);
+    CHECK_EQ(i.vlen, 479);
+    CHECK_EQ(i.vrows, 33);                                               /* the long line wraps into three rows */
+    CHECK(host::live_allocs > base);
+    files_back();
+    CHECK_EQ(fi().page, 0);
+    CHECK_EQ(host::live_allocs, base);
+    /* a big text file: 64 KB are shown, it scrolls (wheel, keys, touch) */
+    files_tap_row("besar.log");
+    i = fi();
+    CHECK_EQ(i.page, 1);
+    CHECK_EQ(i.vlen, 65536);
+    CHECK(i.vrows > 1000);
+    CHECK(i.vmax > 0);
+    CHECK_EQ(i.vscroll, 0);
+    gui_input_scroll(-5);
+    frames(400);
+    CHECK(fi().vscroll > 0);
+    key(KEY_END);
+    CHECK_EQ(fi().vscroll, fi().vmax);
+    key(KEY_HOME);
+    CHECK_EQ(fi().vscroll, 0);
+    key(KEY_PGDN);
+    CHECK(fi().vscroll > 0);
+    key(KEY_PGUP);
+    CHECK_EQ(fi().vscroll, 0);
+    key(KEY_DOWN);
+    CHECK(fi().vscroll > 0);
+    drag(256, 600, 256, 300, 8);
+    settle(600);
+    CHECK(fi().vscroll > 0);
+    key(KEY_ESC);
+    CHECK_EQ(fi().page, 0);
+    CHECK_EQ(host::live_allocs, base);
+    /* viewer: binary data as a hex dump, an empty file, a link to a file */
+    files_tap_row("data.bin");
+    i = fi();
+    CHECK_EQ(i.page, 1);
+    CHECK_EQ(i.vhex, 1);
+    CHECK_EQ(i.vrows, 38);
+    files_back();
+    files_tap_row("kosong.txt");
+    i = fi();
+    CHECK_EQ(i.page, 1);
+    CHECK_EQ(i.vlen, 0);
+    CHECK_EQ(i.vrows, 0);
+    files_back();
+    files_tap_row("pintas");
+    i = fi();
+    CHECK_EQ(i.page, 1);
+    CHECK_EQ(i.vlen, 6);
+    files_back();
+    /* failures: too big, a broken link, no memory */
+    files_tap_row("raksasa.iso");
+    i = fi();
+    CHECK_EQ(i.page, 0);
+    CHECK_EQ(i.dialog, 6);
+    CHECK(strstr(i.dmsg, "1 MB") != 0);
+    key(KEY_ENTER);
+    CHECK_EQ(fi().overlay, 0);
+    files_tap_row("rusak");
+    i = fi();
+    CHECK_EQ(i.dialog, 6);
+    CHECK(strstr(i.dmsg, "Tidak ditemukan") != 0);
+    key(KEY_ESC);
+    CHECK_EQ(fi().overlay, 0);
+    host::fail_alloc_after = host::alloc_calls;                          /* the first allocation fails */
+    files_tap_row("catatan.txt");
+    host::fail_alloc_after = -1;
+    i = fi();
+    CHECK_EQ(i.page, 0);
+    CHECK_EQ(i.dialog, 6);
+    CHECK(strstr(i.dmsg, "Memori") != 0);
+    key(KEY_ESC);
+    host::fail_alloc_after = host::alloc_calls + 1;                      /* the second one fails: the first is given back */
+    files_tap_row("catatan.txt");
+    host::fail_alloc_after = -1;
+    CHECK_EQ(fi().dialog, 6);
+    key(KEY_ESC);
+    CHECK_EQ(host::live_allocs, base);
+    /* a link to a folder opens like a folder */
+    files_tap_row("tautan");
+    i = fi();
+    CHECK(!strcmp(i.path, "/home/rio/tautan"));
+    CHECK_EQ(i.nvis, 3);
+    key(KEY_BACKSPACE);
+    CHECK(!strcmp(fi().path, "/home/rio"));
+
+    /* rename: the dialog, the checks of the name, the keyboard */
+    unsigned muts = host::fs_mutations;
+    files_tap_rowmenu("todo.md");
+    i = fi();
+    CHECK_EQ(i.overlay, 1);
+    CHECK_EQ(i.sheet_n, 4);
+    files_sheet_tap(1);
+    i = fi();
+    CHECK_EQ(i.dialog, 1);
+    CHECK(!strcmp(i.field, "todo.md"));
+    CHECK(app_keyboard_visible());
+    CHECK_EQ(g_scene.osk_pan, 0);
+    clear_field();
+    key(KEY_ENTER);
+    i = fi();
+    CHECK_EQ(i.dialog, 1);
+    CHECK(!strcmp(i.err, "Nama tidak boleh kosong"));
+    type_text("a/b");
+    key(KEY_ENTER);
+    CHECK(!strcmp(fi().err, "Nama tidak boleh memuat /"));
+    clear_field();
+    type_text("..");
+    key(KEY_ENTER);
+    CHECK(!strcmp(fi().err, "Nama tidak valid"));
+    clear_field();
+    type_text("catatan.txt");
+    key(KEY_ENTER);
+    i = fi();
+    CHECK_EQ(i.dialog, 1);
+    CHECK(!strcmp(i.err, "Nama sudah dipakai"));
+    type_text("x");
+    CHECK(fi().err[0] == 0);                                             /* typing clears the message */
+    CHECK_EQ(host::fs_mutations, muts);
+    clear_field();
+    osk_tap_key('k');                                                    /* the on-screen keyboard types into the dialog */
+    osk_tap_key('u');
+    osk_tap_key('n');
+    osk_tap_key('c');
+    osk_tap_key('i');
+    type_text(".md");
+    CHECK(!strcmp(fi().field, "kunci.md"));
+    osk_tap_key(OSK_KEY_ENTER);
+    settle(500);
+    i = fi();
+    CHECK_EQ(i.overlay, 0);
+    CHECK(!app_keyboard_visible());
+    CHECK(!host::fs_exists("/home/rio/todo.md"));
+    CHECK(host::fs_exists("/home/rio/kunci.md"));
+    CHECK_EQ(host::fs_mutations, muts + 1);
+    CHECK(i.toast_on != 0 && !strcmp(i.toast, "Nama diubah"));
+    CHECK_EQ(i.nvis, 10);
+    CHECK(files_row_of("kunci.md") >= 0 && files_row_of("todo.md") < 0);
+    /* cancel and "same name" change nothing */
+    files_tap_rowmenu("kunci.md");
+    files_sheet_tap(1);
+    key(KEY_ESC);
+    CHECK_EQ(fi().overlay, 0);
+    files_tap_rowmenu("kunci.md");
+    files_sheet_tap(1);
+    files_dlg_cancel();
+    CHECK_EQ(fi().overlay, 0);
+    files_tap_rowmenu("kunci.md");
+    files_sheet_tap(1);
+    key(KEY_ENTER);
+    CHECK_EQ(fi().overlay, 0);
+    CHECK_EQ(host::fs_mutations, muts + 1);
+    /* rename from the viewer */
+    files_tap_row("kunci.md");
+    CHECK_EQ(fi().page, 1);
+    files_menu();
+    i = fi();
+    CHECK_EQ(i.overlay, 1);
+    CHECK_EQ(i.sheet_n, 3);
+    files_sheet_tap(0);
+    CHECK_EQ(fi().dialog, 1);
+    clear_field();
+    type_text("todo.md");
+    key(KEY_ENTER);
+    CHECK(host::fs_exists("/home/rio/todo.md") && !host::fs_exists("/home/rio/kunci.md"));
+    CHECK_EQ(fi().page, 1);
+    files_back();
+
+    /* new folder, new file */
+    files_fab();
+    i = fi();
+    CHECK_EQ(i.overlay, 1);
+    CHECK_EQ(i.sheet_n, 2);
+    files_sheet_tap(0);
+    CHECK_EQ(fi().dialog, 2);
+    type_text("baru");
+    key(KEY_ENTER);
+    i = fi();
+    CHECK_EQ(i.overlay, 0);
+    CHECK_EQ(host::fs_kind("/home/rio/baru"), PFS_DIR);
+    CHECK(i.toast_on != 0 && !strcmp(i.toast, "Folder dibuat"));
+    CHECK_EQ(i.nvis, 11);
+    files_fab();
+    files_sheet_tap(1);
+    CHECK_EQ(fi().dialog, 3);
+    type_text("baru");
+    key(KEY_ENTER);
+    CHECK(!strcmp(fi().err, "Nama sudah dipakai"));
+    clear_field();
+    type_text("n.txt");
+    key(KEY_ENTER);
+    i = fi();
+    CHECK_EQ(i.overlay, 0);
+    CHECK_EQ(host::fs_kind("/home/rio/n.txt"), PFS_FILE);
+    CHECK_EQ(host::fs_size_of("/home/rio/n.txt"), 0);
+    CHECK(!strcmp(i.toast, "File dibuat"));
+    CHECK_EQ(i.nvis, 12);
+    files_tap_row("n.txt");                                              /* a new file is empty */
+    CHECK_EQ(fi().page, 1);
+    CHECK_EQ(fi().vlen, 0);
+    files_back();
+
+    /* the keyboard follows the dialog: the handle hides it, a tap on the field brings it back */
+    files_fab();
+    files_sheet_tap(0);
+    CHECK(app_keyboard_visible());
+    osk_tap_key(OSK_KEY_HANDLE);
+    settle(500);
+    CHECK(!app_keyboard_visible());
+    i = fi();
+    tap(i.dlg_x + i.dlg_w / 2, i.dlg_y + css(72 + 26));
+    settle(500);
+    CHECK(app_keyboard_visible());
+    CHECK_EQ(g_scene.osk_pan, 0);
+    key(KEY_ESC);
+    CHECK_EQ(fi().overlay, 0);
+    CHECK(!app_keyboard_visible());
+    /* switched off in Settings: the dialog works with the physical keyboard */
+    app_keyboard_set_enabled(0);
+    files_fab();
+    files_sheet_tap(0);
+    CHECK(!app_keyboard_visible());
+    type_text("q");
+    CHECK(!strcmp(fi().field, "q"));
+    key(KEY_ESC);
+    app_keyboard_set_enabled(1);
+
+    /* delete: confirmation, cancel, folders with everything inside, links, from the viewer */
+    files_tap_rowmenu("n.txt");
+    files_sheet_tap(2);
+    i = fi();
+    CHECK_EQ(i.dialog, 4);
+    CHECK(strstr(i.dmsg, "n.txt") != 0);
+    files_dlg_cancel();
+    CHECK(host::fs_exists("/home/rio/n.txt"));
+    files_tap_rowmenu("n.txt");
+    files_sheet_tap(2);
+    key(KEY_ENTER);
+    CHECK(!host::fs_exists("/home/rio/n.txt"));
+    CHECK(!strcmp(host::fs_last_removed, "/home/rio/n.txt"));
+    CHECK(!strcmp(fi().toast, "Dihapus"));
+    files_tap_rowmenu("foto");
+    files_sheet_tap(2);
+    i = fi();
+    CHECK_EQ(i.dialog, 4);
+    CHECK(strstr(i.dmsg, "3 item") != 0);
+    files_dlg_ok();
+    CHECK(!host::fs_exists("/home/rio/foto") && !host::fs_exists("/home/rio/foto/a.png"));
+    files_tap_rowmenu("tautan");
+    files_sheet_tap(2);
+    key(KEY_ENTER);
+    CHECK_EQ(host::fs_kind("/home/rio/tautan"), -1);
+    CHECK(host::fs_exists("/etc/hostname"));                                   /* the link goes, not what it points at */
+    files_tap_row("todo.md");
+    files_menu();
+    files_sheet_tap(1);
+    CHECK_EQ(fi().dialog, 4);
+    key(KEY_ENTER);
+    i = fi();
+    CHECK_EQ(i.page, 0);
+    CHECK(!host::fs_exists("/home/rio/todo.md"));
+
+    /* info */
+    files_tap_rowmenu("catatan.txt");
+    files_sheet_tap(3);
+    i = fi();
+    CHECK_EQ(i.dialog, 5);
+    CHECK_EQ(i.nin, 7);
+    CHECK(!strcmp(i.iv[0], "catatan.txt"));
+    CHECK(!strcmp(i.iv[1], "File"));
+    CHECK(!strcmp(i.iv[2], "/home/rio"));
+    CHECK(strstr(i.iv[3], "479 byte") != 0);
+    CHECK(!strcmp(i.iv[4], "rw-r--r-- (644)"));
+    CHECK(!strcmp(i.iv[5], "root"));
+    CHECK(!strcmp(i.iv[6], "11 Sep 2026, 13:00"));
+    files_dlg_ok();
+    CHECK_EQ(fi().overlay, 0);
+    files_tap_rowmenu("pintas");
+    files_sheet_tap(3);
+    i = fi();
+    CHECK(!strcmp(i.iv[1], "Tautan simbolik"));
+    CHECK(!strcmp(i.iv[3], "/etc/hostname"));
+    key(KEY_ESC);
+    files_menu();
+    files_sheet_tap(3);
+    i = fi();
+    CHECK_EQ(i.dialog, 5);
+    CHECK(!strcmp(i.iv[0], "rio"));
+    CHECK(!strcmp(i.iv[1], "Folder"));
+    CHECK(!strcmp(i.iv[2], "/home"));
+    {
+        char want[24];
+        snprintf(want, sizeof(want), "%d item", host::fs_child_total("/home/rio"));
+        CHECK(!strcmp(i.iv[3], want));
+    }
+    key(KEY_ENTER);
+
+    /* a read-only file system, an I/O error, permissions */
+    host::fs_ro = 1;
+    files_fab();
+    files_sheet_tap(0);
+    type_text("zz");
+    key(KEY_ENTER);
+    CHECK(!strcmp(fi().err, "Sistem file hanya-baca"));
+    key(KEY_ESC);
+    files_tap_rowmenu("kosong.txt");
+    files_sheet_tap(2);
+    key(KEY_ENTER);
+    i = fi();
+    CHECK_EQ(i.dialog, 6);
+    CHECK(strstr(i.dmsg, "hanya-baca") != 0);
+    key(KEY_ESC);
+    CHECK(host::fs_exists("/home/rio/kosong.txt"));
+    host::fs_ro = 0;
+    host::fs_io_fail = 1;
+    files_fab();
+    files_sheet_tap(1);
+    type_text("zz");
+    key(KEY_ENTER);
+    CHECK(!strcmp(fi().err, "Operasi gagal"));
+    key(KEY_ENTER);                                                      /* the error is over: the same name works now */
+    CHECK_EQ(host::fs_kind("/home/rio/zz"), PFS_FILE);
+    files_tap_rowmenu("zz");
+    files_sheet_tap(2);
+    key(KEY_ENTER);
+    CHECK(!host::fs_exists("/home/rio/zz"));
+    files_back();
+    files_back();
+    CHECK(!strcmp(fi().path, "/"));
+    files_tap_row("protected");
+    CHECK(!strcmp(fi().path, "/protected"));
+    files_tap_rowmenu("tetap.txt");
+    files_sheet_tap(2);
+    key(KEY_ENTER);
+    i = fi();
+    CHECK_EQ(i.dialog, 6);
+    CHECK(strstr(i.dmsg, "Izin ditolak") != 0);
+    key(KEY_ESC);
+    CHECK(host::fs_exists("/protected/tetap.txt"));
+    files_fab();
+    files_sheet_tap(1);
+    type_text("baru.txt");
+    key(KEY_ENTER);
+    CHECK(!strcmp(fi().err, "Izin ditolak"));
+    key(KEY_ESC);
+    files_back();
+    files_tap_row("locked");
+    i = fi();
+    CHECK(!strcmp(i.path, "/"));                                         /* it stayed where it was */
+    CHECK_EQ(i.dialog, 6);
+    CHECK(strstr(i.dmsg, "Izin ditolak") != 0);
+    key(KEY_ESC);
+
+    /* changes made by someone else: the menu reloads; a folder that vanished sends us up */
+    host::fs_poke("/luar.txt", PFS_FILE, "x");
+    CHECK_EQ(fi().nvis, 7);
+    files_menu();
+    files_sheet_tap(2);
+    i = fi();
+    CHECK_EQ(i.nvis, 8);
+    CHECK(!strcmp(i.toast, "Disegarkan"));
+    files_tap_row("tmp");
+    CHECK(!strcmp(fi().path, "/tmp"));
+    CHECK_EQ(plat_fs_remove("/tmp"), 0);
+    files_menu();
+    files_sheet_tap(2);
+    CHECK(!strcmp(fi().path, "/"));
+    CHECK_EQ(fi().nvis, 7);
+    /* a long folder: 400 of 420 entries, scrolling by touch, wheel and keys */
+    files_tap_row("big");
+    i = fi();
+    CHECK(!strcmp(i.path, "/big"));
+    CHECK_EQ(i.nvis, 400);
+    CHECK_EQ(i.ntotal, 420);
+    CHECK(i.lmax > 0);
+    key(KEY_END);
+    CHECK_EQ(fi().lscroll, fi().lmax);
+    key(KEY_HOME);
+    CHECK_EQ(fi().lscroll, 0);
+    drag(256, 600, 256, 200, 8);
+    settle(600);
+    CHECK(fi().lscroll > 0);
+    CHECK(!strcmp(fi().path, "/big"));                                   /* a drag does not open a row */
+    gui_input_scroll(-3);
+    frames(400);
+    CHECK(fi().lscroll > 0);
+    key(KEY_BACKSPACE);
+    i = fi();
+    CHECK(!strcmp(i.path, "/"));
+    CHECK_EQ(i.lscroll, 0);
+
+    /* the window closes with a viewer, a sheet or a dialog open: nothing leaks and it opens on the list again */
+    go_home();
+    long home_allocs = host::live_allocs;
+    open_icon(ICON_FILES);
+    files_tap_row("etc");
+    files_tap_row("motd");
+    CHECK_EQ(fi().page, 1);
+    files_menu();
+    CHECK_EQ(fi().overlay, 1);
+    go_home();
+    CHECK_EQ(manager_screen(), SCR_HOME);
+    CHECK_EQ(host::live_allocs, home_allocs);
+    host::fs_poke("/etc/zzz.txt", PFS_FILE, "x");
+    open_icon(ICON_FILES);
+    i = fi();
+    CHECK_EQ(i.page, 0);
+    CHECK_EQ(i.overlay, 0);
+    CHECK(!strcmp(i.path, "/etc"));
+    CHECK_EQ(i.nvis, 4);                                                 /* the new file is there: the folder is read again */
+    go_home();
     stop_gui();
     CHECK_EQ(host::live_allocs, 0);
 }
@@ -1746,10 +2687,14 @@ static void test_alloc_failures()
     host::drop_assets();
 }
 
+#include "gui_host_v117.inc"
+
 #include <time.h>
 template <class F>
 static void run_test(const char* name, F fn)
 {
+    const char* only = getenv("GUI_TEST_ONLY");                   /* GUI_TEST_ONLY=sound runs the tests whose name contains "sound" */
+    if (only && !strstr(name, only)) return;
     struct timespec t0, t1;
     clock_gettime(CLOCK_MONOTONIC, &t0);
     int c0 = g_checks, f0 = g_failed;
@@ -1779,6 +2724,22 @@ int main(int argc, char** argv)
     run_test("test_compositor_present", [&] { test_compositor_present(); });
     run_test("test_gestures", [&] { test_gestures(); });
     run_test("test_apps", [&] { test_apps(); });
+    run_test("test_osk", [&] { test_osk(); });
+    run_test("test_files", [&] { test_files(); });
+    run_test("test_prefs_format", [&] { test_prefs_format(); });
+    run_test("test_prefs_fuzz", [&] { test_prefs_fuzz(); });
+    run_test("test_tz_table", [&] { test_tz_table(); });
+    run_test("test_prefs_persistence", [&] { test_prefs_persistence(); });
+    run_test("test_theme_and_dimming", [&] { test_theme_and_dimming(); });
+    run_test("test_wallpapers", [&] { test_wallpapers(); });
+    run_test("test_sound", [&] { test_sound(); });
+    run_test("test_alarm_service", [&] { test_alarm_service(); });
+    run_test("test_alarm_no_sound_card_and_edges", [&] { test_alarm_no_sound_card_and_edges(); });
+    run_test("test_timer_ring", [&] { test_timer_ring(); });
+    run_test("test_render_caches", [&] { test_render_caches(); });
+    run_test("test_phone_ringback", [&] { test_phone_ringback(); });
+    run_test("test_settings_pages", [&] { test_settings_pages(); });
+    host::audio_present = 0;
     run_test("test_fuzz", [&] { test_fuzz(0xC0FFEE01u, 1500, 1); });
     run_test("test_fuzz", [&] { test_fuzz(0xBADC0DE5u, 1500, 0); });
     run_test("test_fuzz", [&] { test_fuzz(0x13579BDFu, 1500, 1); });

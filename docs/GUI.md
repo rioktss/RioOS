@@ -1,7 +1,8 @@
-# Native GUI (v1.15.0)
+# Native GUI (v1.17.0)
 
-RioOS can show a **phone-style desktop** (loading screen, lock screen, home screen, Phone, Messages, Clock, Settings and a
-Terminal app) in the QEMU window. It is a port of the RioOS V3 web prototype (`RIOOS V3/index.html`, `style.css`, `script.js`),
+RioOS can show a **phone-style desktop** (loading screen, lock screen, home screen, Phone, Messages, Clock, Settings, a
+Terminal app and a **Files app** for the kernel's file system, with an **on-screen keyboard** so everything works by touch or
+mouse alone; since 1.17.0 with **real alarm sounds, working Settings and a GUI that keeps running during long shell commands**) in the QEMU window. It is a port of the RioOS V3 web prototype (`RIOOS V3/index.html`, `style.css`, `script.js`),
 written as **freestanding C++17 inside the kernel**: no HTML, CSS, JavaScript, browser, WebView, Node, Electron, Qt, SDL, X11,
 Wayland, Linux userland or third-party library is involved. The GUI draws with its own software renderer into the frame buffer
 that the kernel already owns.
@@ -82,11 +83,15 @@ device stays on the serial shell and `display gui` answers that no display exist
 |---|---|---|
 | `gui/core` | lifecycle, screen state machine, events, shared state, kernel platform glue | `gui.cpp` (start/stop/frame, public API), `gui_manager.cpp` (loading -> lock -> home, control centre, notification, transitions), `gui_event.cpp` (pointer/key/wheel dispatch, gestures, drag ownership), `gui_state.cpp` (time, date, battery), `platform_kernel.cpp` (the only file that touches kernel APIs) |
 | `gui/graphics` | software renderer and compositor | `gfx.cpp` (anti-aliased rounded rectangles, circles, arcs, capsules, shadows, blur, blits), `font.cpp`, `image.cpp` (asset blob loader and validation), `animation.cpp` (tweens, easing, scroller), `compositor.cpp` (scene -> dirty rectangles -> frame buffer rows) |
-| `gui/components` | reusable widgets | `ui.cpp` (text, text field, buttons, avatars, icons), `status_bar.cpp`, `navigation.cpp` (home pill) |
+| `gui/components` | reusable widgets | `ui.cpp` (text, text field, buttons, avatars, icons), `status_bar.cpp`, `navigation.cpp` (home pill), `osk.cpp` (on-screen keyboard) |
 | `gui/desktop` | the shell of the phone | `loading.cpp`, `lockscreen.cpp`, `home.cpp`, `launcher.cpp` (opens/closes apps, open/close animation), `notification.cpp` |
-| `gui/apps` | applications | `phone.cpp`, `messages.cpp`, `clock.cpp`, `settings.cpp`, `terminal.cpp`, `placeholder.cpp` |
+| `gui/apps` | applications | `phone.cpp`, `messages.cpp`, `clock.cpp`, `settings.cpp`, `terminal.cpp`, `files.cpp`, `placeholder.cpp` |
 | `gui/assets` | blob linked into the kernel | `gui_assets.bin` (fonts, icons, images), `gui_assets.S` |
 | `include/gui` | headers | `gui.h` (public API used by the kernel), `platform.h` (what the GUI needs from the kernel), `gfx.h`, `animation.h`, `font.h`, `assets.h`, `ui.h`, `internal.h`, `assets_gen.h` (generated ids) |
+
+`platform.h` also declares the **VFS hooks** of the Files app (`plat_fs_list/stat/read/mkdir/create/rename/remove/space`);
+`gui/core/platform_kernel.cpp` maps them onto the kernel's file system calls (`fs_get_child`, `fs_lstat_path`, `fs_read_file`,
+`fs_mkdir`, `fs_touch`, `fs_rename`, `fs_rm`, `fs_rm_recursive`, `fs_total/used_sectors`), and the host tests answer them from a fake file tree.
 
 Kernel side: `drivers/input.cpp` (dispatcher), `drivers/fwcfg.cpp`, `kernel/display_mode.cpp` (mode state machine and `display_idle()`),
 `include/input.h`, `include/fwcfg.h`, `include/display_mode.h`.
@@ -135,6 +140,106 @@ screen geometry), and forwards keys to the shell through `keyboard_inject()`, so
 programs behave exactly as on the serial console. The wheel scrolls the scrollback. If the console model is not available the app
 says so and forwards nothing.
 
+### On-screen keyboard (1.16.0)
+
+`gui/components/osk.cpp`. The keyboard is a **system overlay**, not part of any app: it is drawn after the application window and
+below the control centre, the lock screen and the navigation bar, and it sends ordinary `EV_KEY` events to the app in front. A text
+field therefore needs no touch code of its own: it works with the keyboard layar exactly as with the physical keyboard (both keep
+working side by side).
+
+| Item | Behaviour |
+|---|---|
+| Who asks | an app calls `app_keyboard_show(mode, focus_rect)` when a field gets the focus and `app_keyboard_hide()` when it loses it. Used by Phone (contact search), Messages (search, message field, new message), Settings (search), Clock (alarm time and label, timer fields), Files (rename / new name dialog) and Terminal (a tap in the window, or the keyboard button in its header, toggles the terminal layout) |
+| Layouts | letters (3 pages: letters, numbers + symbols, more symbols), number pad (clock fields) and the **terminal** layout: the letter layout plus an extra row with `Esc`, `Tab`, a sticky `Ctrl` and the four arrow keys (the panel is 40 px taller) |
+| Keys | a key acts when the finger is **lifted** on it; sliding to a neighbour key moves the highlight. `Backspace` and the arrows act on press and repeat while held (420 ms delay, then every 55 ms). `Shift`: one tap = next letter capital, a quick second tap = caps lock. A preview bubble shows the pressed character. `Enter` and `Space` as usual; the handle at the top edge hides the panel |
+| Placement | the panel slides up from the bottom (240 ms in, 170 ms out) and ends at the top of the navigation strip, so the home pill stays reachable. The app window is **panned up** (`adjustPan`) by exactly as much as is needed to keep the focused field visible |
+| Switch | Settings -> **Keyboard layar** (default on) turns the overlay off; with it off the apps keep only the physical keyboard, as in 1.15 |
+| Gestures | a touch that starts on the keyboard belongs to the keyboard until the finger is lifted, so typing never scrolls or swipes the app behind it; the home pill (navigation strip) stays free, and closing an app hides its keyboard |
+
+### Files app (1.16.0)
+
+`gui/apps/files.cpp`, the sixth tile of the home screen. It browses the **real VFS** through the same calls the shell uses
+(`ls`, `cat`, `mkdir`, `touch`, `mv`, `rm`), so everything that the shell does to a file shows up here and the other way round.
+
+* **Browse:** folder list (folders first, then files; sort by name or size from the menu), navigation with the back arrow (the title is the folder, the line below it the
+  full path), a **storage card** at the root (used / total of the kernel disk), an item count on folders, file sizes, symbolic links with a
+  link icon (a link to a folder opens it; `Tautan ke ...` shows the target), "Folder kosong" / "Hanya ada file tersembunyi" placeholders.
+  Hidden entries (names starting with `.`) are off by default; the menu switches them on.
+* **Open:** a text file opens in a viewer (wrapped, monospaced, scrollable), a binary file as a **hex dump** (offset, hex, ASCII). The viewer
+  shows the first 64 KB (`Tampilan dipotong: ...` says so); a file above 1 MiB is not opened (`File lebih dari 1 MB`).
+* **Rename / delete / info:** every row has a `⋮` button (there is no long press on a touch screen) that opens a bottom sheet: **Buka**, **Ubah
+  nama**, **Hapus**, **Info**. Rename asks for the new name in a dialog with the on-screen keyboard (the old name is filled in, caret at the end; existing names
+  are refused with `Nama sudah dipakai`, empty names, names with `/` and names above 63 bytes are refused). Delete asks `Hapus item?` first; a
+  folder is removed **with everything in it** (the dialog says how many items). Deleting a link removes the link, never its target. Info shows kind, location, size, owner (uid / gid),
+  permission bits, modification time (the kernel's UTC epoch shown in the GUI time zone, `tz`) and the link target.
+* **Create:** the `+` button makes a **new folder** or **new file** (an empty file), also named in a dialog.
+* **Errors are the kernel's:** the GUI runs with the permissions of the logged-in shell user (`user`, uid 1000), so for example `/` is not
+  writable and the dialog says `Izin ditolak`; a read-only file system says `Sistem file hanya-baca`; `Operasi gagal` covers the rest. A short
+  toast confirms a successful action (`Nama diubah`, `Dihapus`, `Folder dibuat`, `File dibuat`).
+* **Menu (header):** Segarkan (refresh), sort by name / size, show / hide hidden files, Info folder.
+* **Input:** touch / mouse (tap, drag to scroll with flick, wheel) and the physical keyboard (Up / Down / PgUp / PgDn / Home / End scroll, Esc or Backspace go up one folder or close the viewer, Enter and Esc in dialogs).
+* Nothing is cached between openings except the current folder, the sort order and the hidden switch; the listing is read again every time the window
+  opens and after every change.
+
+### Settings that work (1.17.0)
+
+Dark mode, brightness, the three volumes, wallpaper, time zone and the other switches are stored in a text file per user,
+`~/.config/rioos/gui.conf` (for the shell user `user`: `/home/user/.config/rioos/gui.conf`, for root `/root/.config/rioos/gui.conf`), and
+applied again at the next GUI start. The file is plain `key=value` text (`dark`, `brightness`, `volume_media`, `volume_alarm`, `volume_ring`, `wifi`,
+`data`, `hotspot`, `bluetooth`, `vibration`, `saver`, `keyboard`, `wallpaper`, `tz=auto|<minutes>`, `alarms=N` and one `alarm=HH:MM 0|1 label` line per alarm); the reader
+accepts anything (unknown keys, bad numbers, missing or duplicated lines, a 1 MB file full of garbage) and clamps every value, so a damaged or hand-edited file
+can never stop the GUI. A change is written 700 ms after the last touch (one write for a whole slider drag), nothing is rewritten when the content
+did not change, a failed write is retried after 5 s, and leaving GUI mode flushes it. The write is one transaction of the journaled file system.
+
+| Setting | What it does |
+|---|---|
+| Mode gelap (Layar) | **Off = light theme.** The apps paint dark colours; the compositor converts every painted rectangle into a second window surface with the CSS filter `invert(1) hue-rotate(180deg)` (lightness turns around, hues stay) and shows that one. Only application windows go light; the home screen, lock screen, control centre and on-screen keyboard stay dark, as on the phone this imitates. Wallpaper previews are inverted in advance so they show their real colours |
+| Kecerahan (Layar) | **Software dimming**: the frame buffer copy multiplies every channel by `64 + 192 * level / 100` over 256, so level 0 is a quarter of the light (the screen never goes black and cannot be lost) and nothing is recomposed. QEMU has no backlight, so this is the only honest brightness |
+| Wallpaper | six wallpapers (the original image and five generated ones) in a 3 x 2 grid with live previews; the choice replaces the wallpaper at once |
+| Zona waktu (Sistem) | 16 fixed zones from UTC-12 to UTC+14 and "Ikuti sistem" (the zone given by the machine or by `tz`, which is remembered and restored); sets the GUI clock, the Clock app, the alarms and Files time stamps |
+| Suara & getaran | three volumes (media, alarm, ring); dragging one plays a preview (ding, alarm beep, ring-back tone) at that volume when a sound device exists |
+| Wi-Fi, data, hotspot, Bluetooth, vibration, battery saver | the **choice is stored and shown, nothing more**: QEMU's `virt` machine has no radios, motor or battery, and the pages say so |
+
+### Alarm, timer and sound (1.17.0)
+
+`gui/core/sound.cpp` synthesises the GUI sounds sample by sample (sine with an optional second harmonic, a 4 ms attack and 8 ms release against clicks,
+peak 12000 of 32767 at volume 100, gain = volume squared) and feeds them to the non-blocking PCM stream of the virtio-sound driver one period at a time
+from `sound_tick()` (every GUI frame; nothing waits for the sound card). The stream is opened when a sound starts and closed 250 ms after the last one, so the
+shell's `sound` command works whenever the GUI is quiet. Without a sound card (no `RIOOS_SOUND=...`, see [DEVICES.md](./DEVICES.md)) everything else
+still works and the sliders only store the value.
+
+| Sound | Pattern |
+|---|---|
+| Alarm | four beeps of 1046 Hz, 120 ms with 80 ms gaps, then silence to 1.5 s, looping until stopped |
+| Timer | three beeps of 1319 Hz, 90 ms, then silence to 1.5 s, looping |
+| Ring-back tone (Phone, while a call is being made) | 425 Hz, 1 s on / 3 s off, played for the first 1.1 s of the call |
+| Slider preview | 660 Hz 120 ms then 880 Hz 300 ms, fading out |
+
+A more important sound is never cut off by a less important one (alarm > timer > ring-back > preview).
+
+**Clock service** (`gui/apps/clock.cpp`, runs every frame whether or not the Clock window is open): an enabled alarm rings when the minute of the GUI clock reaches its
+time, including on the lock screen. The check uses the minute of the day, so a jump of the clock (setting the time, a time zone change) neither rings old alarms nor
+skips the current one; a gap of up to five minutes (the GUI was busy) is caught up, a larger one is ignored. The ring screen is an overlay above everything with the
+alarm label and time: Berhenti (Esc, Enter, Space) stops it, Tunda (S, Tab, Down) snoozes it for 5 minutes, and it stops by itself after 60 s. A running timer rings
+"Timer selesai" the same way (Berhenti only), also with the Clock app closed. The three sample alarms of the prototype (07:00 "Bangun pagi" and 21:00 "Tidur" on,
+12:30 off) are still the default list, so **they now ring**; switch them off in the Clock app (alarms are saved in `gui.conf`).
+
+### The GUI during long shell commands (1.17.0)
+
+The GUI is drawn by `display_idle()` on the shell thread (see *Display modes and ownership*), so a long command used to freeze the Terminal app.
+`include/idle_hook.h` now lets low-level code run the same pump without knowing about displays: `console_putc()` calls it every 256 characters of output,
+`net_poll_once()` at its start (ping, DNS, TLS and download waits) and the `sleep` command in its loop. The pump has guards (not inside an interrupt, not while
+the display mode is being switched, not re-entered, at most one frame every 8 ms). `display status` prints the **longest gap between two GUI frames**
+(`display resetstats` zeroes it); `tests/qemu_gui_v117.py` runs `sleep 3`, `ping` to a silent address, `seq 1 20000` and `find /` and requires every gap
+to stay below 400 ms (measured: about 20 ms). Ctrl+C breaks the running command from the serial console, the virtio/USB keyboard and the GUI Terminal alike.
+
+### Render caches (1.17.0)
+
+The home screen was the most expensive thing the GUI draws (blurred shadows of the dock and of the closed control centre, and the icons, redone every frame
+of a page swipe). A shadow or icon that has not changed since the previous frame is now kept as a small premultiplied sprite (`ShadowSprite` in `gfx.h`,
+`IconSprite` in `home.cpp`) and blitted; the first draw with new arguments is direct and the second builds the sprite, so animations never pay for one. The sprites are
+pixel for pixel what the direct draw produces (a host test compares the whole screen with and without them) and are freed with the compositor.
+
 ### Assets
 
 Only assets of the RioOS V3 package are used: its images (`1.jpg` wallpaper, `dialer.png`, `messages.png`, `clock.png`,
@@ -161,11 +266,14 @@ version, bounds of every table, 32-bit checksum); a damaged blob is rejected wit
   go home, double tap on home to lock, a notification banner, status bar with clock, simulated battery, fixed signal and Wi-Fi icons.
 * **Phone:** tabs Keypad, Terakhir (recents, rows are callable) and Kontak (contacts); digits, backspace, call screen with timer; keyboard input.
 * **Messages:** conversation list, chat with bubbles, text input with caret, send, new message dialog, scrolling.
-* **Clock:** tabs Jam (clock face, big digital time, date), **Alarm** (list with switches, add/edit/delete, up to 20; like the
-  prototype they never ring), **Timer** (progress ring, 1/5/10/15 minute chips, Mulai/Jeda/Reset) and **Stopwatch** (mm:ss.cc, Putaran, up to 64 laps).
-* **Settings:** Jaringan & internet, Perangkat tersambung, Layar, Suara & getaran, Baterai, Sistem, Tentang ponsel and Wallpaper pages
-  with a working search filter; toggles and sliders are visual only (as in the prototype).
+* **Clock:** tabs Jam (clock face, big digital time, date), **Alarm** (list with switches and a "Tambah alarm" dialog, up to 20; **they ring since 1.17.0**, with snooze, and are saved),
+  **Timer** (progress ring, 1/5/10/15 minute chips, Mulai/Jeda/Reset; rings when it ends) and **Stopwatch** (mm:ss.cc, Putaran, up to 64 laps).
+* **Settings:** Jaringan & internet, Perangkat tersambung, Layar, Suara & getaran, Baterai, Sistem, Tentang ponsel, Wallpaper and Zona waktu pages
+  with a working search filter. **Since 1.17.0 dark mode (light theme), brightness (software dimming), the three volumes, wallpaper and time zone really work and are saved to disk**;
+  the radio / battery switches only store the choice (see *Settings that work*).
 * **Terminal:** the kernel shell inside the phone (an addition; the prototype has no terminal), as a fifth icon in the grid.
+* **Files:** (1.16.0) browse the kernel's VFS, open text / binary files, rename, delete (folders with their content), info, new folder / new file, storage card; sixth icon in the grid.
+* **On-screen keyboard:** (1.16.0) letters / numbers / symbols, number pad and a terminal layout; Phone, Messages, Settings, Clock, Files and Terminal can be used completely by touch or mouse. Settings -> Keyboard layar switches it off.
 * Pointer, wheel and keyboard on virtio devices and USB; switching modes any number of times; fallbacks: ramfb instead of virtio-gpu, and no display.
 
 ## 4. Differences from the RioOS V3 prototype (honest list)
@@ -173,21 +281,32 @@ version, bounds of every table, 32-bit checksum); a damaged blob is rejected wit
 * The prototype's web fonts are not in the package, so the GUI uses **Roboto** (the page's body font), weights snapped to 300/400/500/700,
   **Poppins Bold** where the page uses Paytone One, and **Material Design Icons** where it uses Material Icons. The four `placehold.co` tiles are reproduced
   procedurally. Text therefore matches closely but not pixel for pixel.
-* Settings sliders, brightness, volume and dark mode are visual only. Alarms never ring, as in the prototype.
+* Unlike the prototype (where sliders and alarms are decoration), 1.17.0 makes dark mode, brightness, volumes, wallpaper, time zone and alarms real. The light theme is a filter on the application windows only (home, lock screen, control centre and keyboard stay dark).
 * Messages bubbles fade but do not scale; the "Pesan baru" alert is a small dialog; the chat input is focused automatically.
 * Clock: page transitions omit the 0.99/0.95 scale, the time field is 24 h text without a picker, Roboto replaces the monospace face, at most 20 alarms and 64 laps.
 * Control centre backdrop blur is isotropic; the dock has no backdrop blur.
 * Battery is simulated (starts at 75-89 %, moves by +-1 now and then, stays within 42..100); signal and Wi-Fi icons are fixed.
-* No on-screen keyboard (physical or serial keyboards only).
 * Re-entering GUI mode restarts at the loading screen and lock screen.
 
 ## 5. Not working / limits
 
-* The GUI is **frozen while a long non-idle shell command runs** on the shell thread (only idle, `sleep` and foreground waits call
-  `display_idle()`); switch to the serial console or wait. (Interrupt-driven rendering would need locking changes in the shell and was
-  rejected as unsafe.)
+* Since 1.17.0 the GUI keeps running during long shell commands that print, wait on the network or `sleep` (pump hooks in the console, `net_poll_once` and `sleep`).
+  A built-in command that computes for a long time **without printing, using the network or sleeping** (and the waits inside block device drivers) still holds the
+  shell thread, so the GUI stops until it returns. (Interrupt-driven rendering would need locking changes in the shell and was rejected as unsafe.)
+* **Clock / Settings:** the Alarm tab can add and switch alarms but has **no edit or delete** (as in the prototype; switch an alarm off, or remove its `alarm=` line from `gui.conf` while the GUI is stopped); Wi-Fi, mobile data, hotspot, Bluetooth, vibration and battery saver
+  only store the choice; the brightness is a software dimming of the QEMU window, not a backlight. Alarms and the timer ring only **while GUI mode runs** (not in
+  `terminal` or `serial` mode, and not while the machine is off); a sound needs a sound card (`RIOOS_SOUND=...`).
 * The console model is not reflowed when the Terminal app resizes it; long lines are clipped in the app window.
 * 2D only: no 3D/virgl, no hardware cursor, no resolution change (fixed 1024x768 scanout), QEMU `virt` only; real hardware was not tested.
+* **On-screen keyboard:** US letter layout only; no input method, emoji, swipe typing, auto-correct, key sound or long-press accent popups. It
+  **pans** the window up instead of resizing it (Android `adjustPan`), so on a short page (for example a chat with two messages) the content that
+  is above the focused field is moved off the screen while the keyboard is shown and returns when it is hidden. The keyboard is a single-touch
+  device like the rest of the GUI (no two-finger chords; Shift and Ctrl are toggles).
+* **Files:** the viewer shows the first 64 KB of a file and does not open files above 1 MiB (the kernel reads the whole file before the GUI can cut it);
+  400 entries are shown per folder (the header says `Menampilkan 400 dari N item`); names are limited to 63 bytes; **no copy, move or paste, no
+  multi-select, no drag and drop, no search, no editing of file contents** (use `nano` in the Terminal app), no symbolic-link creation. The GUI acts with
+  the permissions of the shell user (`user`), so system folders are read-only for it, as in the shell. Time stamps are the kernel's UTC seconds shown in
+  the GUI time zone (`tz`), and the kernel's RTC is the only clock.
 * QEMU user networking is untested in the GUI test sessions because the QEMU build used for them has no slirp.
 * Rendering is single threaded on the boot CPU. Under QEMU TCG an animated full-screen frame costs several times more than on a
   host CPU, so animations skip frames (they stay on time) instead of staying smooth; idle screens cost nothing.
@@ -201,6 +320,8 @@ version, bounds of every table, 32-bit checksum); a damaged blob is rejected wit
 | GUI heap (live, after start) | about 7.6 MB (measured in the host test): full-viewport surfaces (512x768 ARGB, 1.5 MB each) for the back buffer, previous frame, windows and transitions, plus decoded images; fonts and icons are read straight from the linked blob |
 | Boot stack | 64 KB (was 16 KB); measured peak with the GUI running: 7.9 KB |
 | Frame time under QEMU TCG (2 shared host cores) | `display status` after opening/closing apps: 3743 frames, 1362 of them animating, slowest frame 80 ms; static screens present nothing |
+| Frame cost (1.17.0, host `-O2`, `tests/gui_bench.sh`) | page swipe on the home screen **3018 us -> 1040 us per frame** (-66 %), the "home" gesture 1631 -> 592 us, thanks to the shadow and icon sprites; an idle frame costs under 1 us. Under QEMU (`tests/qemu_perf.py`, pointer dragging on the home screen) the host CPU per GUI frame went from 1.70 ms to 1.17 ms (-31 %) |
+| Boot / idle / latency (1.17.0, QEMU TCG, median of 3) | prompt after ~0.4 s, idle 1.3-1.8 % of a host core (terminal and GUI), `echo` round trip 4-5 ms, `seq 1 20000` 0.2-0.3 s; none of them changed between 1.16.0 and 1.17.0 |
 | Kernel image growth | about 1.9 MB (asset blob) + GUI code |
 | Idle CPU | a static screen does no drawing (`gui_frame()` only checks events and the clock). Since 1.15.1 the shell thread sleeps in `wfi` between ticks when nothing else is ready (see [ARCHITECTURE.md](./ARCHITECTURE.md), *Idle*): QEMU shows about 1-2 % of one host core on the lock and home screens and in the text modes, about 4 % with the stopwatch running (it redraws every frame). Before 1.15.1 the idle loop polled with `yield` and QEMU showed 100 % of a core in every mode, `serial` included. The GUI is polled once per tick, so frames come at up to ~100 per second |
 
@@ -209,13 +330,24 @@ version, bounds of every table, 32-bit checksum); a damaged blob is rejected wit
 New: everything under `gui/` and `include/gui/`, `drivers/input.cpp`, `drivers/fwcfg.cpp`, `kernel/display_mode.cpp`, `include/input.h`,
 `include/fwcfg.h`, `include/display_mode.h`, `linux|termux|macos/run-gui.sh`, `windows/run-gui.ps1`, `tools/gen_gui_assets.py`,
 `tools/build_ref_iconfont.py`, `tools/gui_ref_shot.py`, `tools/gui_compare.py`, `tools/gui_host_build.sh`, `tests/gui_host_test.cpp`,
-`tests/gui_host_platform.cpp`, `tests/gui_host.h`, `tests/gui_shot_*.cpp`, `tests/input_host_test.cpp`, `tests/qemu_gui.py`, `tests/qemu_gui_lib.py`, this document.
+`tests/gui_host_platform.cpp` (fake machine incl. a fake file tree), `tests/gui_host.h`, `tests/gui_shot_*.cpp`, `tests/input_host_test.cpp`, `tests/qemu_gui.py`, `tests/qemu_gui_lib.py`, this document.
+
+1.16.0 adds `gui/components/osk.cpp`, `gui/apps/files.cpp`, the VFS hooks in `include/gui/platform.h` + `gui/core/platform_kernel.cpp`, the keyboard hooks in
+`gui/core/gui_event.cpp`, `gui/core/compositor.cpp`, `gui/desktop/launcher.cpp` and the apps, a Files tile in `gui/desktop/home.cpp`, new icons in
+`tools/gen_gui_assets.py` / `gui/assets/gui_assets.bin` / `include/gui/assets_gen.h` (folder, file kinds, trash, pencil, info, link, plus, hard disk, ...), and no kernel file outside `gui/`
+except `include/version.h` (the file system API that the Files app calls already existed and is unchanged).
+
+1.17.0 adds `gui/core/sound.cpp`, `gui/core/prefs.cpp` (the settings file and the time zone table), `gui/desktop/ringer.cpp` (ring screen), `gui/graphics/wallpaper.cpp`
+(previews), `include/idle_hook.h`, `tests/gui_host_v117.inc`, `tests/qemu_gui_v117.py`, `tests/qemu_perf.py`, `tests/gui_bench.cpp` + `tests/gui_bench.sh`; and changes
+`gui/apps/{clock,settings,phone}.cpp`, `gui/graphics/{compositor,gfx}.cpp` (light theme, dimming, shadow sprites), `gui/desktop/{home,notification}.cpp` (sprites),
+`drivers/virtio_snd.cpp` (non-blocking stream API), `drivers/{console,input,keyboard,uart}.cpp`, `net/netstack.cpp`, `kernel/{commands,display_mode,interrupt}.cpp`
+(pump hooks, Ctrl+C, `display resetstats`), `include/types.h` (`int16_t`), `include/version.h` (1.17.0).
 
 Changed (minimal edits, no file deleted): `drivers/console.cpp` + `include/console.h` (attach/detach/headless/resize/cell access),
 `drivers/virtio_input.cpp` + `drivers/usb.cpp` (hotkeys, Delete/Home/End codes, single reader), `drivers/keyboard.cpp` + `include/keyboard.h`
 (dispatcher, `keyboard_inject`), `kernel/kernel.cpp` (display init), `kernel/interrupt.cpp`, `process/thread.cpp`, `process/task.cpp`
 (idle hooks), `boot/boot.S` (stack), `kernel/commands.cpp` + `kernel/shell.cpp` (`display`, `startgui`, `stopgui`, `tz`, help),
-`kernel/version.cpp` + `include/version.h` (1.15.0, 1.15.1 for the idle change), `linux/build.sh` (module list, host tests), `tests/qemu_regression.py`,
+`kernel/version.cpp` + `include/version.h` (1.15.0, 1.15.1 for the idle change, 1.16.0 for the on-screen keyboard and Files, 1.17.0 for sound, settings and the pump hooks), `linux/build.sh` (module list, host tests), `tests/qemu_regression.py`,
 `tests/console_host_test.cpp`, docs. Existing scripts `run.sh` and `run-terminal.sh` are unchanged in behaviour.
 
 ## 8. Build
@@ -232,11 +364,14 @@ links `gui_assets.o`, then runs the host tests below. The `termux`, `macos` and 
 | `tests/gui_host_test.cpp` (run by `linux/build.sh`, ASan + UBSan) | integer maths, rectangles, colour blending, viewport scaling (12 frame buffer sizes, pointer round trips, letterbox), renderer coverage and **clipping against guard bands** (6000 random draws of every primitive), blur, UTF-8, text wrap/ellipsis, fonts, **damaged asset blobs** (checksum, table corruption fuzz), tweens, scroller, text field, clock/date text, compositor dirty rectangles and present counts, gestures, every app, Terminal available/unavailable, three random-input fuzz runs, allocation-failure injection (gui_start survives every failing allocation point; runtime failures), leak check |
 | `tests/input_host_test.cpp` (ASan + UBSan) | dispatcher: shell queue vs GUI sink, USB/virtio ordering, hotkeys, wheel, overflow, batching, re-entrancy, fuzz |
 | `tests/console_host_test.cpp` | existing console tests + detach/attach/resize/headless |
-| `tests/qemu_gui.py` (sessions `gui apps modes terminal fallback usb`) | real QEMU boots with virtio-gpu: boot into GUI, lock/unlock, every app, clicking, typing, mode switching by hotkey and shell command, Terminal app against the real shell, ramfb fallback, no-display boot, USB keyboard + tablet; screenshots are written as PNG and checked by pixel assertions |
+| `tests/qemu_gui.py` (sessions `gui apps modes terminal fallback usb osk files`) | real QEMU boots with virtio-gpu: boot into GUI, lock/unlock, every app, clicking, typing, mode switching by hotkey and shell command, Terminal app against the real shell, ramfb fallback, no-display boot, USB keyboard + tablet; **`osk`** (15 checks, real shell): the keyboard slides up in the Terminal app, panel colour and key labels, a command typed by taps only runs in the shell, Backspace and Shift, the handle hides it; the Settings search field raises it and typing filters the list; Messages pans the input bar above it, the typed text shows and a message typed by taps is sent; GUI still running, stack peak below half, no dropped keys (Phone, Clock and the Settings switch are covered by the host tests); **`files`** (29 checks): browse `/`, folders, links, viewer (text and hex), sheet, info, rename by on-screen keyboard taps, new folder / new file, delete of file, link and folder with content, link target kept, `Izin ditolak` at `/`, reopen, no leaks, shell still healthy; screenshots are written as PNG and checked by pixel assertions |
+| `tests/gui_host_v117.inc` (part of `gui_host_test.cpp`) | 1.17.0: settings file format and a fuzz of it, time zone table, persistence (debounce, one write per drag, no rewrite of the same content, restart reads it back), light theme and dimming pixel by pixel, wallpapers and previews in both themes, synthesised sound (frequency, envelope, volume, priority, device vanishing mid-sound), the alarm service (minute detection, catch-up, snooze, clock jumps, no sound card, ring screen), timer ring, Phone ring-back tone, every Settings page, **render caches (the screen with and without sprites is identical)**, no leaks |
+| `tests/qemu_gui_v117.py` (sessions `pump ctrlc persist sound`) | real QEMU: GUI frame gaps during `sleep`, `ping`, `seq 1 20000`, `find /`; Ctrl+C from serial, virtio keyboard and the GUI Terminal; dark mode, brightness, wallpaper and time zone survive a reboot with the same disk image and the file reads back; the alarm and timer reach a virtio-sound device (QEMU `wav` capture: frequencies, burst pattern, volume as amplitude, stop on Berhenti, ring on the lock screen) |
+| `tests/qemu_perf.py`, `tests/gui_bench.sh` (developer) | boot / idle CPU / latency / throughput / GUI cost per frame on QEMU for two builds side by side, and the host cost of a GUI frame per scenario (`bash tests/gui_bench.sh prof` prints a gprof profile) |
 | `tests/qemu_regression.py`, `qemu_devices.py`, `qemu_net_tests.py` | the 1.14 regression suites (the GUI sessions are chained into `qemu_regression.py`; skip with `RIOOS_SKIP_GUITESTS=1`) |
 | `tools/gui_ref_shot.py` + `tools/gui_compare.py` (developer) | renders the original page in headless Chromium at the same scale and reports the mean pixel difference per screen (lock 0.74, home 0.94, control centre 8.96, placeholder 0.17, Phone 0.48, Settings 1.73, Messages 0.55/0.35, Clock 0.38, on a 0-255 scale) |
 
-Test results for this release (build, host tests, QEMU sessions, regression) are in `tests/TEST_MATRIX.md`, Round 12.
+Test results for this release (build, host tests, QEMU sessions, regression) are in `tests/TEST_MATRIX.md`, Round 15 (1.17.0); Round 14 is 1.16.0 and Round 12 the 1.15.0 GUI release.
 
 ### Screenshots
 
@@ -252,6 +387,14 @@ Taken from real QEMU runs (`tests/qemu_gui.py`, virtio-gpu, 1024x768 window). Th
 | Clock, Jam | Clock, Alarm | Clock, Timer |
 | ![Stopwatch](img/gui/14_clock_stopwatch_lap.png) | ![Terminal app](img/gui/21_terminal_echo.png) | ![Text terminal mode](img/gui/30_text.png) |
 | Clock, Stopwatch with laps | Terminal app (real shell) | Text terminal mode (`Ctrl+Alt+F1`) |
+| ![Files, root](img/gui/40_files_root.png) | ![Files, folder](img/gui/41_files_folder.png) | ![Files, viewer](img/gui/42_files_viewer.png) |
+| Files, storage root | Files, a folder | Files, text viewer |
+| ![Files, sheet](img/gui/43_files_sheet.png) | ![Files, info](img/gui/44_files_info.png) | ![Files, rename](img/gui/45_files_rename_osk.png) |
+| Files, row menu | Files, Info | Files, rename with the on-screen keyboard |
+| ![Files, delete](img/gui/46_files_delete.png) | ![Files, permission denied](img/gui/47_files_permission.png) | ![Terminal with keyboard](img/gui/50_osk_terminal.png) |
+| Files, delete confirmation | Files, `Izin ditolak` at `/` | Terminal app with the on-screen keyboard |
+| ![Settings with keyboard](img/gui/51_osk_settings.png) | ![Messages with keyboard](img/gui/52_osk_messages.png) | |
+| Settings search with the keyboard | Messages, chat with the keyboard | |
 
 ## 10. Safe development
 

@@ -598,6 +598,89 @@ void shadow_rrect(Surface& s, int x, int y, int w, int h, int rx, int ry, int dx
     shadow_core(s, x, y, w, h, rx, ry, dx, dy, sigma, c, clip, 0);
 }
 
+/* ---- shadow sprites ------------------------------------------------------------------------------------------------------ */
+namespace
+{
+const int SHADOW_KEY_N = 12;
+const int SHADOW_SPRITE_MAX_PX = 80000;                  /* 320 KB: the dock shadow is ~45000 px, the Control Center one ~33000 */
+ShadowSprite* g_sprite_reg[8];
+int g_sprite_nreg;
+unsigned g_sprite_hits;
+
+int key_same(const int* a, const int* b)
+{
+    for (int i = 0; i < SHADOW_KEY_N; ++i)
+        if (a[i] != b[i]) return 0;
+    return 1;
+}
+
+void sprite_release(ShadowSprite& sp)
+{
+    surface_free(&sp.s);
+    sp.valid = 0;
+    sp.pend_valid = 0;
+}
+}   // namespace
+
+void shadow_rrect_outside_cached(ShadowSprite& sp, Surface& s, int x, int y, int w, int h, int rx, int ry, int dx, int dy, int sigma, Color c,
+                                 const Rect* clip)
+{
+    if (w <= 0 || h <= 0 || sigma <= 0 || (c >> 24) == 0) return;
+    int key[SHADOW_KEY_N] = {x & 63, y & 63, w, h, rx, ry, dx, dy, sigma, (int)c, s.w, s.h};
+    if (sp.valid && key_same(sp.key, key))
+    {
+        ++g_sprite_hits;
+        blit_surface(s, sp.ox, sp.oy, sp.s, surface_bounds(sp.s), 255, clip);
+        return;
+    }
+    if (!(sp.pend_valid && key_same(sp.pend, key)))
+    {
+        for (int i = 0; i < SHADOW_KEY_N; ++i) sp.pend[i] = key[i];
+        sp.pend_valid = 1;
+        shadow_core(s, x, y, w, h, rx, ry, dx, dy, sigma, c, clip, 1);
+        return;
+    }
+    /* the same arguments twice in a row: build the sprite for the part of the shadow that lies on the surface */
+    int bx = x + dx, by = y + dy;
+    int ext = sigma * 3;
+    Rect box = rect_make(q6_floor(bx - ext), q6_floor(by - ext), q6_ceil(w + 2 * ext) + 2, q6_ceil(h + 2 * ext) + 2);
+    Rect o = clip_to(s, box, 0);
+    if (rect_empty(o)) return;
+    if (o.w * o.h > SHADOW_SPRITE_MAX_PX || o.w > 1024)
+    {
+        shadow_core(s, x, y, w, h, rx, ry, dx, dy, sigma, c, clip, 1);
+        return;
+    }
+    surface_free(&sp.s);
+    sp.valid = 0;
+    sp.s = surface_alloc(o.w, o.h);
+    if (!sp.s.px)
+    {
+        shadow_core(s, x, y, w, h, rx, ry, dx, dy, sigma, c, clip, 1);
+        return;
+    }
+    surface_clear(sp.s, 0);
+    Rect all = surface_bounds(sp.s);
+    shadow_core(sp.s, x - o.x * 64, y - o.y * 64, w, h, rx, ry, dx, dy, sigma, c, &all, 1);
+    sp.ox = o.x;
+    sp.oy = o.y;
+    for (int i = 0; i < SHADOW_KEY_N; ++i) sp.key[i] = key[i];
+    sp.valid = 1;
+    if (!sp.registered && g_sprite_nreg < 8)
+    {
+        g_sprite_reg[g_sprite_nreg++] = &sp;
+        sp.registered = 1;
+    }
+    blit_surface(s, sp.ox, sp.oy, sp.s, all, 255, clip);
+}
+
+void shadow_sprites_free()
+{
+    for (int i = 0; i < g_sprite_nreg; ++i) sprite_release(*g_sprite_reg[i]);
+}
+
+unsigned shadow_sprite_hits() { return g_sprite_hits; }
+
 void shadow_rrect_outside(Surface& s, int x, int y, int w, int h, int rx, int ry, int dx, int dy, int sigma, Color c, const Rect* clip)
 {
     shadow_core(s, x, y, w, h, rx, ry, dx, dy, sigma, c, clip, 1);

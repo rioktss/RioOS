@@ -118,7 +118,7 @@ void comp_text_cache_reset() { g_dshadow_text[0] = 0; }
 int lock_prepare()
 {
     lock_free();
-    const Surface* wall = asset_image(IMG_WALLPAPER);
+    const Surface* wall = wallpaper_surface();
     if (!wall) return -1;
     g_lockwall = surface_alloc(GUI_VIEW_W, GUI_VIEW_H);
     if (!g_lockwall.px) return -1;

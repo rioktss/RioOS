@@ -46,7 +46,7 @@ enum LockKind
 };
 
 const int ICON_PRESS_Q16 = 58982;          /* .90 */
-const int ENTRANCE_MS = 1090;              /* last icon: delay 110 + 45 * 8 + 620 ms */
+const int ENTRANCE_MS = 1135;              /* last icon: delay 110 + 45 * 9 + 620 ms */
 
 struct Mgr
 {

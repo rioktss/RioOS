@@ -210,7 +210,9 @@ QEMU=/path/to/qemu-system-aarch64 \
 
 `linux/build.sh` builds `input_host_test` and `gui_host_test` with AddressSanitizer + UBSan when the compiler ships the sanitizer runtime;
 otherwise it prints `note: sanitizers unavailable ...` and builds them without (the tests still run). The default `clang++` on a stock Ubuntu
-has no ASan runtime unless `libclang-rt-dev` is installed; `CXX=g++ ./linux/build.sh` uses the GCC runtime and keeps the sanitizers on.
+has no ASan runtime unless `libclang-rt-dev` is installed. Do **not** set `CXX=g++` for `build.sh`: the kernel is compiled with clang-only flags and the build fails with GCC.
+To run the GUI host test under ASan + UBSan on such a machine, compile the host-test sources by hand with `g++ -std=c++17 -O1 -fsanitize=address,undefined -DHOST_TEST -iquote include -Itests`
+(`tests/gui_host_platform.cpp`, every `gui/*/*.cpp` except `gui/core/platform_kernel.cpp`, `tests/gui_host_test.cpp`) and run it with `gui/assets/gui_assets.bin` as its argument (this is how the 1.17.0 release was checked: 75620 checks, 0 failed; `bash tests/gui_bench.sh` prints the host cost of a GUI frame per scenario and `python3 tests/qemu_perf.py` the QEMU boot / idle / latency / frame numbers of a build).
 
 The QEMU runners also support:
 

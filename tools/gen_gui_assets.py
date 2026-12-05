@@ -111,6 +111,17 @@ ICONS = [
     ("I_MAGNIFY_22", "magnify", 22, 0), ("I_ARROW_LEFT_22", "arrow-left", 22, 0), ("I_CLOSE_24", "close", 24, 0),
     ("I_CONSOLE_LINE_22", "console-line", 22, 0), ("I_POWER_22", "power", 22, 0), ("I_CHIP_22", "chip", 22, 0),
     ("I_MONITOR_22", "monitor", 22, 0),
+    # on-screen keyboard
+    ("I_SHIFT_24", "arrow-up-bold-outline", 24, 0), ("I_SHIFT_ON_24", "arrow-up-bold", 24, 0), ("I_CAPS_24", "apple-keyboard-caps", 24, 0),
+    ("I_ENTER_24", "keyboard-return", 24, 0), ("I_CHEVRON_DOWN_24", "chevron-down", 24, 0), ("I_ARROW_DOWN_24", "arrow-up", 24, 180),
+    ("I_ARROW_RIGHT_24", "arrow-left", 24, 180), ("I_KEYBOARD_22", "keyboard-outline", 22, 0),
+    # Files
+    ("I_FOLDER_24", "folder", 24, 0), ("I_FOLDER_32", "folder", 32, 0), ("I_FOLDER_OPEN_24", "folder-open-outline", 24, 0),
+    ("I_FILE_24", "file-document-outline", 24, 0), ("I_FILE_CODE_24", "file-code-outline", 24, 0), ("I_FILE_BIN_24", "file-cog-outline", 24, 0),
+    ("I_FILE_IMAGE_24", "file-image-outline", 24, 0), ("I_LINK_24", "link-variant", 24, 0), ("I_TRASH_24", "delete-outline", 24, 0),
+    ("I_PENCIL_24", "pencil-outline", 24, 0), ("I_FOLDER_PLUS_24", "folder-plus-outline", 24, 0), ("I_INFO_24", "information-outline", 24, 0),
+    ("I_CHECK_24", "check", 24, 0), ("I_HARDDISK_22", "harddisk", 22, 0), ("I_FOLDER_OUTLINE_40", "folder-outline", 40, 0),
+    ("I_FILE_40", "file-document-outline", 40, 0),
 ]
 
 # inline svg drawings of index.html: (id name, svg text, width css, height css)

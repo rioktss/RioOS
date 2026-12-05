@@ -49,7 +49,11 @@ void set_error(const char* a, const char* b)
 
 void teardown()
 {
+    prefs_flush();                      /* the settings reach the disk before anything is freed */
+    ringer_reset();
+    sound_shutdown();
     comp_shutdown();
+    wallpaper_free();
     lock_free();
     loading_free();
     assets_shutdown();
@@ -76,6 +80,9 @@ int gui_start()
         assets_shutdown();
         return -1;
     }
+    prefs_load();                       /* settings and alarms from the disk (defaults when there is no file) */
+    sound_init();
+    prefs_apply();                      /* dark mode, brightness, wallpaper */
     if (lock_prepare() != 0)
     {
         set_error("not enough memory for the lock screen", 0);
@@ -88,6 +95,9 @@ int gui_start()
     launcher_init();
     manager_init(now);
     event_init();
+    osk_init();
+    ringer_init();
+    clock_service_init(now);
     g_backdrop = 0;
     g_active = 1;
     comp_force_full();
@@ -98,6 +108,7 @@ void gui_stop()
 {
     if (!g_active) return;
     events_reset();
+    ringer_reset();
     launcher_force_close();
     g_active = 0;
     teardown();
@@ -109,6 +120,10 @@ int gui_frame()
     uint32_t now = plat_millis();
     g_now = now;
     event_frame(now);
+    prefs_tick(now);
+    clock_service_tick(now);            /* alarms and the timer, also with the Clock window closed */
+    ringer_update(now);
+    sound_tick(now);
     int ch = state_update(now);
     if (ch)
     {
@@ -124,11 +139,12 @@ int gui_frame()
     }
     manager_update(now);
     launcher_update(now);
+    osk_update(now);
     int painted = launcher_tick(now);
     if (manager_screen() < 3) g_backdrop = 0;
     g_scene.nav_dim = g_backdrop;
     comp_frame();
-    return (manager_busy(now) || launcher_busy(now) || event_busy() || painted || comp_dirty()) ? 1 : 0;
+    return (manager_busy(now) || launcher_busy(now) || osk_busy(now) || event_busy() || ringer_busy() || sound_stream_open() || painted || comp_dirty()) ? 1 : 0;
 }
 
 void gui_input_pointer(int raw_x, int raw_y, int pressed)

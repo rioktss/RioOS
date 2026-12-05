@@ -123,5 +123,31 @@ Round 12 (v1.15.0, native GUI and display modes, see [../docs/GUI.md](../docs/GU
 Round 13 (v1.15.1, idle with wfi, see [../docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md), *Idle*):
 - `tests/qemu_idle.py` (55 checks; chained into `qemu_regression.py`, skip with `RIOOS_SKIP_IDLETESTS=1`): host CPU time of the QEMU process from `/proc/<pid>/stat` in `serial`, `terminal` and `gui` mode and while `sleep` runs, a foreground program waits for a key (`nano`) or a password prompt is open: 1.0-1.7 % of a host core (5 % with the program polling for keys; the same kernel before 1.15.1: ~100 %); command round trip and paste speed unchanged (a 150-character paste takes 0.1 s, as before); `sleep 2` takes 2.1 s; three background `spin` tasks all progress and finish while the shell is idle-sleeping, and the shell answers within 50 ms while one spins; `irq stagec 1` (1 Hz tick) and `irq off` (no tick) leave the shell responsive and `irq on` goes back to ~1 % idle, `irq selftest` passes; GUI polled at ~98 frames/s, running stopwatch 3 % of a core; `-smp 2` idle 1.7 %.
 - host tests unchanged (`build.sh`: gui_host_test 68068/0, input_host_test 5267/0, console_host_test PASS; `thread_idle_wait`, `interrupt_idle_hold` and the poll throttle live in kernel-only files that no host test compiles, they are covered by the QEMU sessions).
-- full `qemu_regression.py` of 1.15.1: sessions 1-16 508 checks plus device tests 49, GUI tests 92 and network tests 138 = 787, 0 failed, plus the 55 idle checks (run as separate commands, 0 failed); the 9p sessions are skipped because the QEMU used has no virtfs.
+- full `qemu_regression.py` of 1.15.1: sessions 1-16 508 checks plus device tests 49, GUI tests 92 and network tests 138 = 787, 0 failed, plus the 55 idle checks (run as separate commands, 0 failed).
 - Not covered: real hardware (wfi behaviour on a physical board), QEMU with KVM/HVF acceleration (only TCG was used), idle behaviour with a USB keyboard being typed continuously.
+
+Round 14 (v1.16.0, on-screen keyboard and Files app, see [../docs/GUI.md](../docs/GUI.md)):
+- `linux/build.sh`: kernel and tools compile with `-Wall -Wextra -Werror`, `build success`.
+- host tests (g++ with AddressSanitizer + UBSan, `tests/gui_host_test.cpp`): **68614 checks, 0 failed** (was 68068). New groups: `test_osk` (layouts and pages, Shift and caps lock, Ctrl, key repeat, hide handle,
+  adjustPan, the Settings switch, touch ownership, Terminal / Settings / Messages / Phone / Clock fields) and `test_files` on a fake file tree (listing and sorting, hidden switch, links, viewer text / hex /
+  truncation, row sheet, info, rename incl. refused names, new folder / file, delete of file / link / folder with content, error mapping, scrolling, physical keys, no leaks with the app closed). `input_host_test` 5267/0, `console_host_test` PASS.
+- `tests/qemu_gui.py` on the real kernel: sessions `osk` **15/15** and `files` **29/29**; the whole script **136 checks, 0 failed** (was 92); screenshots checked by pixel assertions and by eye.
+- full `qemu_regression.py` of 1.16.0 (`QEMU_BIOS` pointing at the locally built QEMU): sessions 1-16 508 checks + device tests 49 + GUI tests 136 + idle tests 55 + network tests 138 =
+  **886 checks, 0 failed** (1.15.1: 787 + 55 = 842, so +44 = the 15 + 29 new GUI checks).
+- Not covered: real hardware and touch screens (the GUI was tested with the virtio tablet pointer), non-US key layouts, Files on a second mounted file system, files above 1 MiB in the GUI (refused by design, covered by the host test only), QEMU with KVM/HVF acceleration.
+
+Round 15 (v1.17.0, sound, working Settings, responsive GUI, render caches, see [../docs/GUI.md](../docs/GUI.md)):
+- `linux/build.sh`: kernel and tools compile with `-Wall -Wextra -Werror`, `build success`.
+- host tests (g++ with AddressSanitizer + UBSan, `tests/gui_host_test.cpp`): **75620 checks, 0 failed** (was 68614). New groups in `tests/gui_host_v117.inc`: settings file format and fuzz, time zone table, persistence (debounce, one write per slider drag,
+  unchanged content not rewritten, restart reads everything back), light theme and dimming pixel by pixel, wallpapers and previews in both themes, synthesised sound (frequency, envelope, volume, priority, device vanishing),
+  alarm service (minute detection, catch-up, snooze, clock jumps, no sound card, ring screen), timer ring, Phone ring-back tone, every Settings page, render caches (the whole screen identical with and without sprites; a one-pixel
+  placement error in either sprite kind makes it fail), no leaks. `input_host_test` and `console_host_test` pass.
+- `tests/qemu_gui_v117.py` on the real kernel: sessions `pump` (GUI frame gaps during `sleep 3`, `ping`, `seq 1 20000`, `find /` stay around 20 ms, limit 400 ms; shell stack peak below 60 %), `ctrlc` (serial, virtio keyboard, GUI Terminal),
+  `persist` (15 checks: dark mode, brightness, wallpaper and time zone survive a reboot with the same disk image, the file is `/home/user/.config/rioos/gui.conf`), `sound` (19 checks: virtio-sound `wav` capture, burst pattern and frequencies of the alarm / timer /
+  ring-back tone, volume as amplitude, stop on Berhenti, ring on the lock screen): **50 checks, 0 failed**.
+- full `qemu_regression.py` of 1.17.0 (`QEMU_BIOS` pointing at the locally built QEMU): sessions 1-16 508 checks + device tests 49 + GUI tests 136 + v1.17 tests 50 + idle tests 55 + network tests 138 =
+  **936 checks, 0 failed** (1.16.0: 886, so +50 = the new QEMU checks), run in 1 h 49 min.
+- Measured (not pass / fail), 1.16.0 against 1.17.0 on the same machine: boot to prompt ~0.4 s, idle 1.3-1.8 % of a host core, `echo` round trip 4-5 ms, `seq 1 20000` 0.2-0.3 s - unchanged. GUI frame cost: home screen page swipe 3018 -> 1040 us per frame (host `-O2`,
+  `tests/gui_bench.sh`), "home" gesture 1631 -> 592 us; QEMU host CPU per GUI frame while the pointer drags on the home screen 1.70 -> 1.17 ms (`tests/qemu_perf.py`, median of 3 boots).
+- Not covered: real hardware and a real sound card (only QEMU's `wav` capture and the null device were used; a host audio driver such as `pa` was not exercised), several user accounts writing their own `gui.conf`, alarms across a real midnight / DST change (the clock-jump logic is covered by the host tests), QEMU with KVM/HVF acceleration.
+

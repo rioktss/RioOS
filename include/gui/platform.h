@@ -92,6 +92,56 @@ struct PlatSysInfo
     int has_sound;
 };
 void plat_sysinfo(PlatSysInfo* info);
+/* ---- the kernel's file system (VFS), used by the Files app. Paths are absolute; every call returns 0 / a count, or a negative
+   errno-style code: PFS_E_* below (anything else is a plain failure, shown as "gagal"). ---- */
+enum { PFS_E_NOENT = -2, PFS_E_IO = -5, PFS_E_PERM = -13, PFS_E_BUSY = -16, PFS_E_EXIST = -17, PFS_E_NOTDIR = -20, PFS_E_ISDIR = -21,
+       PFS_E_INVAL = -22, PFS_E_FBIG = -27, PFS_E_ROFS = -30 };
+enum { PFS_FILE = 0, PFS_DIR = 1, PFS_LINK = 2 };
+struct PlatFsEntry
+{
+    char name[64];
+    uint8_t type;               /* PFS_* of the entry itself (a symbolic link is PFS_LINK) */
+    uint8_t link_dir;           /* a link that leads to a directory */
+    uint16_t pad;
+    uint32_t items;             /* directories: number of entries inside */
+    uint64_t size;              /* files: bytes */
+};
+struct PlatFsStat
+{
+    int type;                   /* PFS_*, not following a final link */
+    uint32_t mode;              /* permission bits (0777) */
+    uint32_t uid, gid;
+    uint64_t size;
+    uint64_t mtime;             /* seconds since 1970 (UTC) */
+    uint32_t items;             /* directories */
+    char target[96];            /* links: where it points */
+};
+/* lists a directory, directory order, hidden entries included; returns the entries copied (<= cap) and sets *total to how many exist */
+int plat_fs_list(const char* path, PlatFsEntry* out, int cap, int* total);
+int plat_fs_stat(const char* path, PlatFsStat* st);
+/* reads the start of a regular file (links followed): copies up to cap bytes into buf, sets *n and *total (the file size); the whole
+   file is read internally, so files above 1 MiB give -27 */
+int plat_fs_read(const char* path, uint8_t* buf, int cap, int* n, uint64_t* total);
+int plat_fs_mkdir(const char* path);
+int plat_fs_create(const char* path);                  /* empty file */
+int plat_fs_rename(const char* from, const char* to);  /* fails with -17 when `to` exists */
+int plat_fs_remove(const char* path);                  /* a file, a link, or a directory with everything in it */
+void plat_fs_space(uint64_t* total_bytes, uint64_t* used_bytes);
+/* ---- settings that survive a reboot: one small text file per user (the kernel: ~/.config/rioos/gui.conf on the persistent disk) ---- */
+/* reads the file into buf (at most cap - 1 bytes, zero terminated): the length, 0 when there is no file (yet), negative on an error */
+int plat_prefs_read(char* buf, int cap);
+/* replaces the file (creating the directories); 0 on success, negative when the disk refuses (full, read-only, no permission) */
+int plat_prefs_write(const char* data, int len);
+/* the time zone of the clocks, minutes east of UTC (the kernel keeps it for the shell's `tz` command too) */
+void plat_set_tz_minutes(int minutes);
+
+/* ---- sound output: a non-blocking PCM16 stream (kernel: virtio-sound). The GUI mixes in software and hands over one period per frame ---- */
+/* opens the stream; on success *rate / *channels / *period_frames describe it. 0 on success, negative when there is no sound device */
+int plat_audio_open(uint32_t* rate, int* channels, int* period_frames);
+int plat_audio_free();                                         /* periods that can be written right now; negative: the stream is gone or broken */
+int plat_audio_write(const int16_t* pcm, int frames);          /* frames <= period_frames; 0 on success, 1 when every period is busy, negative on error */
+void plat_audio_close();
+
 /* leave GUI mode (back to the text console) */
 void plat_request_terminal_mode();
 

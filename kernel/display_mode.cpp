@@ -27,6 +27,8 @@
 #include "fb.h"
 #include "fwcfg.h"
 #include "input.h"
+#include "idle_hook.h"
+#include "interrupt.h"
 #include "timer.h"
 #include "thread.h"
 #include "uart.h"
@@ -44,6 +46,8 @@ extern "C" char __stack_top[];
 static int g_mode = DISPLAY_MODE_SERIAL;
 static int g_pending = -1;
 static int g_in_idle = 0;
+static int g_switching = 0;                 /* display_set_mode() is running: no frame, no nested switch */
+static uint64_t g_last_frame_ms = 0;        /* time of the previous GUI frame (0: none since the GUI started) */
 static int g_tz_minutes = 0;
 static const char* g_error = "";
 static uint64_t g_last_ms = 0;
@@ -120,6 +124,7 @@ static uint64_t stack_peak()
 void display_boot()
 {
     stack_paint();
+    pump_hook_set(display_idle);
     if (fb_has_display() && console_start() == 0)
     {
         g_mode = DISPLAY_MODE_TERMINAL;
@@ -138,7 +143,7 @@ static int leave_gui()
     return 0;
 }
 
-int display_set_mode(int mode)
+static int display_set_mode_impl(int mode)
 {
     g_error = "";
     if (mode < DISPLAY_MODE_SERIAL || mode > DISPLAY_MODE_GUI) { g_error = "unknown display mode"; return -1; }
@@ -184,6 +189,16 @@ int display_set_mode(int mode)
     return 0;
 }
 
+int display_set_mode(int mode)
+{
+    if (g_switching) { g_error = "a display switch is already running"; return -1; }
+    g_switching = 1;
+    g_last_frame_ms = 0;
+    int rc = display_set_mode_impl(mode);
+    g_switching = 0;
+    return rc;
+}
+
 void display_request(int mode)
 {
     if (mode >= DISPLAY_MODE_SERIAL && mode <= DISPLAY_MODE_GUI) g_pending = mode;
@@ -221,9 +236,12 @@ void display_boot_finish()
     }
 }
 
+void display_pump() { display_idle(); }
+
 void display_idle()
 {
-    if (g_in_idle) return;
+    if (g_in_idle || g_switching) return;
+    if (interrupt_in_irq()) return;                    /* never from an interrupt handler */
     if (thread_current() != 0) return;                 /* only the shell thread drives the screen */
     if (!fb_has_display()) return;
     uint64_t now = timer_millis();
@@ -254,6 +272,8 @@ void display_idle()
         else
         {
             uint64_t t0 = timer_millis();
+            if (g_last_frame_ms && t0 - g_last_frame_ms > g_stats.max_gap_ms) g_stats.max_gap_ms = (uint32_t)(t0 - g_last_frame_ms);
+            g_last_frame_ms = t0;
             int busy = gui::gui_frame();
             uint32_t dt = (uint32_t)(timer_millis() - t0);
             ++g_stats.frames;
@@ -262,6 +282,8 @@ void display_idle()
             if (dt > g_stats.max_frame_ms) g_stats.max_frame_ms = dt;
         }
     }
+    else
+        g_last_frame_ms = 0;
     g_in_idle = 0;
 }
 
@@ -311,7 +333,7 @@ static void display_status()
         uart_puts("running, frames "); put_u(g_stats.frames);
         uart_puts(" (busy "); put_u(g_stats.busy_frames);
         uart_puts("), last "); put_u(g_stats.last_frame_ms);
-        uart_puts(" ms, slowest "); put_u(g_stats.max_frame_ms); uart_puts(" ms");
+        uart_puts(" ms, slowest "); put_u(g_stats.max_frame_ms); uart_puts(" ms, longest gap "); put_u(g_stats.max_gap_ms); uart_puts(" ms");
     }
     else uart_puts("stopped");
     InputStats is;
@@ -338,10 +360,19 @@ void command_display(const char* argument)
     if (n == 0 || name_equal(word, "status")) { display_status(); return; }
     if (name_equal(word, "help") || name_equal(word, "-h") || name_equal(word, "--help"))
     {
-        uart_puts("usage: display [status|terminal|gui|serial]\r\n"
+        uart_puts("usage: display [status|terminal|gui|serial|resetstats]\r\n"
                   "  terminal  text console on the screen     gui     native GUI on the screen (Terminal app = this shell)\r\n"
                   "  serial    nothing on the screen          status  current mode, frame buffer, GUI and input counters\r\n"
+                  "  resetstats  zero the slowest frame / longest gap counters of `display status`\r\n"
                   "  also: startgui (= display gui), stopgui (= display terminal), Ctrl+Alt+F1 / Ctrl+Alt+F2\r\n");
+        return;
+    }
+    if (name_equal(word, "resetstats"))
+    {
+        g_stats.max_frame_ms = 0;
+        g_stats.max_gap_ms = 0;
+        g_last_frame_ms = 0;
+        uart_puts("display: slowest frame and longest gap reset\r\n");
         return;
     }
     int want = display_mode_from_name(word);

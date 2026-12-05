@@ -214,6 +214,7 @@ int launcher_open(int icon_idx, uint32_t now)
     manager_finish_entrance();
     if (manager_cc_open() || manager_cc_progress() > 0) manager_cc_settle(0, 0, now);
     manager_home_fx_open(now);
+    osk_reset();
 
     L.phase = LP_OPENING;
     L.icon = icon_idx;
@@ -230,6 +231,7 @@ int launcher_open(int icon_idx, uint32_t now)
         {
             Rect all = VIEW_RECT;
             app->paint(comp_win(), all);
+            comp_win_painted(all);
         }
         L.dirty_any = 0;
     }
@@ -256,6 +258,7 @@ void launcher_close(uint32_t now, int duration, int ease)
 {
     if (!launcher_app_open() || L.icon < 0) return;
     AppVis from = vis_now(now);
+    osk_reset();
     manager_home_fx_close(now, duration, L.icon);
     if (manager_info_serial() != L.snap_serial) take_snapshot();
     L.phase = LP_CLOSING;
@@ -278,6 +281,7 @@ void launcher_close(uint32_t now, int duration, int ease)
 void launcher_force_close()
 {
     if (L.phase == LP_CLOSED) return;
+    osk_reset();
     cleanup();
     manager_home_fx_clear();
 }
@@ -334,9 +338,17 @@ int launcher_tick(uint32_t now)
     {
         Rect r = L.dirty;
         L.dirty_any = 0;
-        if (L.app->paint) L.app->paint(comp_win(), r);
+        if (L.app->paint)
+        {
+            L.app->paint(comp_win(), r);
+            comp_win_painted(r);
+        }
         if (vis_is_identity(L.cur) && L.tw_kind == 0)
-            comp_invalidate(r);
+        {
+            Rect sr = r;
+            sr.y -= osk_pan();                          /* the window is panned up while the keyboard is up */
+            comp_invalidate(sr);
+        }
         else
             comp_invalidate(window_rect(L.cur, 1));
         painted = 1;
@@ -357,6 +369,7 @@ void launcher_nav_begin(uint32_t now)
 void launcher_nav_move(int d_css_q6)
 {
     if (!L.baked || !launcher_app_open() || d_css_q6 <= 0) return;
+    osk_reset();                                        /* the window is being dragged away: no keyboard under it */
     /* p = min(d / 300, 1); ez = 1 - (1 - p)^2; scale = 1 - .22 ez */
     long long pq = ((long long)d_css_q6 * 65536) / (300 * 64);
     if (pq > Q16_ONE) pq = Q16_ONE;

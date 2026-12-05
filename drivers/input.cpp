@@ -131,6 +131,20 @@ int input_key_pop(char* out)
     return 1;
 }
 
+void input_key_filter(int (*filter)(int))
+{
+    if (!filter) return;
+    uint32_t n = (kq_head + INPUT_KEYQ - kq_tail) % INPUT_KEYQ;
+    for (; n > 0; --n)                  /* rotate the queue once: order is kept, filtered keys are dropped */
+    {
+        uint8_t c = keyq[kq_tail];
+        kq_tail = (kq_tail + 1U) % INPUT_KEYQ;
+        if (filter(c)) continue;
+        keyq[kq_head] = c;
+        kq_head = (kq_head + 1U) % INPUT_KEYQ;
+    }
+}
+
 int input_take_hotkey()
 {
     int h = hotkey;

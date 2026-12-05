@@ -67,6 +67,9 @@ int s_unavail;
 int s_last_off = -1, s_last_back = -1;
 int s_cols = T_COLS, s_rows = T_ROWS;
 int s_drag, s_drag_y, s_drag_acc;
+int s_moved, s_down_y;
+int s_kb_row = -1;
+constexpr int KB_BTN_X = 512 - 52;                  /* keyboard button in the header (px) */
 
 uint32_t cell_key(uint16_t cell, int cursor) { return (uint32_t)cell | (cursor ? 0x10000u : 0u); }
 
@@ -94,6 +97,7 @@ void paint_header(Surface& s, const Rect& c, const PlatTermInfo* info)
     Rect l = rect_intersect(c, rect_make(0, HEAD_PX - 1, 512, 1));
     if (!rect_empty(l)) fill_rect(s, l, C_LINE, 0);
     ui_text(s, &c, F400_26, FF_ROBOTO, CSS(22), (HEAD_PX * 64 - CSS(LH(26))) / 2, CSS(LH(26)), "Terminal", C_WHITE, -CSS100(50));
+    ui_icon_center(s, &c, I_KEYBOARD_22, (512 - 26) * 64, HEAD_PX * 32, C_WHITE);
     if (info)
     {
         char b[16];
@@ -101,7 +105,7 @@ void paint_header(Surface& s, const Rect& c, const PlatTermInfo* info)
         ui_append_int(b, (int)sizeof(b), s_cols, 0);
         ui_append(b, (int)sizeof(b), "x");
         ui_append_int(b, (int)sizeof(b), s_rows, 0);
-        ui_text_right(s, &c, F400_12, FF_ROBOTO, 0, VWQ - CSS(22), (HEAD_PX * 64 - CSS(LH(12))) / 2, CSS(LH(12)), b, C_MUTED, 0);
+        ui_text_right(s, &c, F400_12, FF_ROBOTO, 0, KB_BTN_X * 64 - CSS(6), (HEAD_PX * 64 - CSS(LH(12))) / 2, CSS(LH(12)), b, C_MUTED, 0);
     }
 }
 
@@ -188,6 +192,31 @@ void paint(Surface& win, const Rect& clip)
     paint_scrollbar(win, c, info);
 }
 
+/* the on-screen keyboard with the terminal row; the window is panned so the line with the cursor stays visible */
+void kb_show()
+{
+    PlatTermInfo info;
+    int row = 0;
+    if (plat_term_info(&info) == 0) row = clampi(info.cursor_row, 0, s_rows - 1);
+    s_kb_row = row;
+    app_keyboard_show(KB_TERMINAL, row_rect(row, row));
+}
+
+void tap(int x, int y)
+{
+    if (s_unavail) return;
+    if (y < HEAD_PX)
+    {
+        if (x < KB_BTN_X) return;
+        if (app_keyboard_visible())
+            app_keyboard_hide();
+        else
+            kb_show();
+        return;
+    }
+    kb_show();
+}
+
 int on_event(const Event& e)
 {
     switch (e.type)
@@ -210,8 +239,11 @@ int on_event(const Event& e)
         s_drag = 1;
         s_drag_y = e.y;
         s_drag_acc = 0;
+        s_moved = 0;
+        s_down_y = e.y;
         return 1;
     case EV_POINTER_MOVE:
+        if (s_drag && absi(e.y - s_down_y) > 6) s_moved = 1;
         if (s_drag && !s_unavail)
         {
             s_drag_acc += e.y - s_drag_y;
@@ -225,6 +257,9 @@ int on_event(const Event& e)
         }
         return 1;
     case EV_POINTER_UP:
+        if (s_drag && !s_moved) tap(e.x, e.y);
+        s_drag = 0;
+        return 1;
     case EV_POINTER_CANCEL:
         s_drag = 0;
         return 1;
@@ -270,6 +305,7 @@ int on_tick(uint32_t now)
         return 1;
     }
     int cols = clampi(info.cols, 1, T_COLS), rows = clampi(info.rows, 1, T_ROWS);
+    if (app_keyboard_visible() && clampi(info.cursor_row, 0, rows - 1) != s_kb_row) kb_show();       /* follow the cursor line */
     if (s_gen_valid && info.generation == s_gen && cols == s_cols && rows == s_rows) return 0;
     s_gen = info.generation;
     s_gen_valid = 1;

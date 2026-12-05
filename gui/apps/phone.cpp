@@ -38,6 +38,7 @@
 #include "gui/assets.h"
 #include "gui/animation.h"
 #include "gui/platform.h"
+#include "gui/internal.h"
 
 namespace gui {
 
@@ -604,6 +605,7 @@ static void go(int pg, uint32_t now)
     tween_start(&s_pg_tw, now, 0, 65536, 320, 0, EASE_OUT);
     s_stag_t0 = now;
     s_focus = 0;
+    app_keyboard_hide();
     app_invalidate_all();
 }
 
@@ -639,9 +641,11 @@ static void begin_call(const char* name, uint32_t now)
     s_call = 1;
     s_call_t0 = now;
     s_sec_shown = -1;
+    sound_play(SOUND_RINGBACK, g_prefs.vol_ring, 1);                 /* the ring-back tone until the call is "answered" */
     tween_start(&s_callin, now, 0, 65536, 450, 0, EASE_OUT);
     cspr_build(now);
     s_focus = 0;
+    app_keyboard_hide();
     app_invalidate_all();
 }
 
@@ -661,19 +665,21 @@ static void dial(uint32_t now)
 
 static void end_call()
 {
+    sound_stop(SOUND_RINGBACK);
     s_call = 0;
     cspr_free();
     tv_set(&s_callin, 65536);
     app_invalidate_all();
 }
 
-static void focus_search(uint32_t now)
+static void focus_search(uint32_t now, int kb)
 {
     if (s_pg != PG_CON) return;
     s_focus = 1;
     s_caret_on = 1;
     s_caret_t = now;
     inv_q(search_qr(), 2);
+    if (kb) app_keyboard_show(KB_TEXT, qr_rect(search_qr()));       /* a touch or a click: the on-screen keyboard */
 }
 
 static void activate(int id, uint32_t now)
@@ -691,7 +697,7 @@ static void activate(int id, uint32_t now)
         else s_del_last = now ? now : 1;
     }
     else if (id >= P_NAV && id < P_NAV + NPG) go(id - P_NAV, now);
-    else if (id == P_HSRCH) focus_search(now);
+    else if (id == P_HSRCH) focus_search(now, 1);
     else if (id >= P_ACT && id < P_ACT + 6)
     {
         int k = id - P_ACT;
@@ -736,6 +742,7 @@ static int on_key(int key, uint32_t now)
             else if (s_focus)
             {
                 s_focus = 0;
+                app_keyboard_hide();
                 inv_q(search_qr(), 2);
             }
             else app_request_close();
@@ -748,8 +755,14 @@ static int on_key(int key, uint32_t now)
             if (key == KEY_RIGHT) { go(s_pg + 1, now); return 1; }
             return 0;
         }
-        if (!s_focus) focus_search(now);
-        if (key == KEY_ENTER) return 1;
+        if (!s_focus) focus_search(now, 0);
+        if (key == KEY_ENTER)
+        {
+            s_focus = 0;                                            /* "search" key: done typing */
+            app_keyboard_hide();
+            inv_q(search_qr(), 2);
+            return 1;
+        }
         if (tf_key(&s_tf, key))
         {
             filter_update(now);
@@ -783,6 +796,7 @@ static int on_event(const Event& e)
         if (s_focus && id != P_SEARCH)
         {
             s_focus = 0;
+            app_keyboard_hide();
             inv_q(search_qr(), 2);
         }
         if (id == P_NONE) return 1;
@@ -795,7 +809,7 @@ static int on_event(const Event& e)
             if (qr_hit(span_qr(k, 2), e.x, e.y, 0)) s_press_span = 2;
             else if (s_pg == PG_CON && qr_hit(span_qr(k, 1), e.x, e.y, 0)) s_press_span = 1;
         }
-        if (id == P_SEARCH) focus_search(now);
+        if (id == P_SEARCH) focus_search(now, 1);
         else if (id < P_NAV || id == P_HSRCH || id >= P_ACT) pv_press(id, now);
         return 1;
     }
@@ -835,6 +849,7 @@ static int on_event(const Event& e)
 static int on_tick(uint32_t now)
 {
     int changed = 0;
+    if (s_call && (int)(now - s_call_t0) >= 2800) sound_stop(SOUND_RINGBACK);      /* answered: the timer runs, the tone ends */
     int r = tween_running(&s_pg_tw, now);
     if (r || s_pg_prev)
     {
@@ -944,6 +959,7 @@ static void on_open()
     s_press_span = 0;
     s_pv_id = P_NONE;
     s_focus = 0;
+    app_keyboard_hide();
     s_caret_on = 1;
     s_caret_t = now;
     s_pg_prev = s_stag_prev = s_pv_prev = s_sub_prev = s_nav_prev = s_act_prev = s_callin_prev = 0;
@@ -953,10 +969,12 @@ static void on_open()
 
 static void on_close()
 {
+    sound_stop(SOUND_RINGBACK);
     cspr_free();
     s_press = P_NONE;
     s_press_in = 0;
     s_focus = 0;
+    app_keyboard_hide();
 }
 
 const App app_phone = {"Telepon", on_open, on_close, paint, on_event, on_tick};

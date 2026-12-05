@@ -201,5 +201,28 @@ Not implemented: secondary CPU release, per-CPU stacks/state, interrupt routing 
 - One input dispatcher for virtio-input and USB keyboards and tablets.
 - Host tests with sanitizers for the renderer, scaling, asset validation, gestures, apps, compositor, input dispatcher and allocation failures;
   QEMU sessions with screenshot checks. See [GUI.md](./GUI.md).
-- Not done: interrupt-driven rendering (the GUI pauses during long non-idle shell commands), on-screen keyboard, GPU acceleration, other
-  resolutions, real hardware.
+- Not done: interrupt-driven rendering (since 1.17.0 the GUI no longer pauses during long commands that print, use the network or sleep, but still does during silent computation), GPU acceleration, other
+  resolutions, real hardware. (The on-screen keyboard was done in 1.16.0.)
+
+## On-screen keyboard and Files app (v1.16.0)
+
+- **On-screen keyboard:** a system overlay with letters (3 pages), number pad and terminal layouts (Esc / Tab / Ctrl / arrows), Shift and caps lock,
+  key repeat, preview bubble, adjustPan placement and a Settings switch; Phone, Messages, Settings, Clock, Files and Terminal now work fully by touch
+  or mouse.
+- **Files app:** browse the real VFS, text viewer and hex dump, rename, delete (files, links, folders with their content), info, new folder / new file,
+  storage card, hidden-file switch and sort; kernel errors (`Izin ditolak`, read-only file system, name in use) are shown as they are. New VFS hooks in
+  `include/gui/platform.h`, implemented on the kernel file system API.
+- Tests: host tests (68614 checks, ASan + UBSan), `tests/qemu_gui.py` sessions `osk` and `files` on the real kernel, chained into `qemu_regression.py`.
+  See [GUI.md](./GUI.md) and `tests/TEST_MATRIX.md`, Round 14.
+- Not done: copy / move / paste, multi-select, search and file editing in Files; images in the viewer; input methods, emoji and swipe typing on the keyboard;
+  resizing instead of panning the window; two-finger input.
+
+## Sound, working Settings, responsive GUI (v1.17.0)
+
+- **Alarms and timer ring** through the virtio-sound driver (synthesised beeps, volume as amplitude), with a ring screen (stop / snooze), on the lock screen too; the Phone app plays a ring-back tone.
+- **Settings that work:** dark mode (light theme for the application windows), brightness (software dimming), three volumes with a preview sound, wallpaper (six, with previews), time zone (16 zones + follow the system); saved to `~/.config/rioos/gui.conf` and restored at the next start, alarms included.
+- **The GUI keeps running** during long shell commands that print, wait on the network or `sleep` (pump hooks), and Ctrl+C breaks them from the serial console, the keyboard and the GUI Terminal.
+- **Optimisation, measured:** shadow and icon sprites cut a home screen swipe frame from 3.0 ms to 1.0 ms (host) and the QEMU host CPU per frame while dragging from 1.70 ms to 1.17 ms; boot (~0.4 s), idle (1-2 % of a core) and command latency (~5 ms) were already low and did not change.
+- Tests: host tests (75620 checks, ASan + UBSan), `tests/qemu_gui_v117.py` on the real kernel, chained into `qemu_regression.py`. See [GUI.md](./GUI.md) and `tests/TEST_MATRIX.md`, Round 15.
+- Not done: Wi-Fi / Bluetooth / mobile data / battery as real devices (QEMU `virt` has none), a real backlight, edit or delete of alarms, per-app volume, alarms while GUI mode is off (`terminal`, `serial`), a Settings page for the sound card (rate, device), light theme for the home and lock screens.
+
