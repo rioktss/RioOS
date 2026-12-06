@@ -180,6 +180,10 @@ The source of truth is the runner script itself:
 
 To open the native GUI in a QEMU window, use `linux/run-gui.sh` (`termux/`, `macos/` `run-gui.sh`, `windows/run-gui.ps1`; virtio-gpu, `RIOOS_GPU=ramfb` for the fallback; `Ctrl+Alt+F1` / `Ctrl+Alt+F2` switch between text terminal and GUI). To open the RioOS shell in a QEMU window, use `linux/run-terminal.sh` on Linux/WSL, `termux/run-terminal.sh` on Termux:X11, `macos/run-terminal.sh` on macOS, or `windows/run-terminal.ps1` in PowerShell. Linux and Termux can select SDL with `RIOOS_DISPLAY=sdl` when GTK is unavailable; macOS defaults to Cocoa and can select SDL. The window needs `ramfb` plus VirtIO keyboard/tablet devices (the scripts check for them). The `run` script stays the serial-console option in the host terminal.
 
+**Touch screen (1.18.0).** The GUI and terminal window scripts add `-device virtio-multitouch-device` (QEMU 8.1+) so that a touch screen works: the first finger is the pointer (tap, drag, swipe, sliders, on-screen keyboard); `RIOOS_TOUCH=0` leaves the device out.
+In **Termux:X11** open its preferences and set the touchscreen input mode to **Direct touch** (the other modes make Termux:X11 send mouse events: *Trackpad* moves a pointer like a laptop touchpad, which is the awkward behaviour of earlier versions; a mouse
+always worked). QEMU's GTK window (the default of `termux/run-gui.sh`) then receives real touch events and RioOS reacts to them. The SDL window (`RIOOS_DISPLAY=sdl`) turns touches into mouse events by itself. A second finger is ignored (no pinch, no two-finger scroll).
+
 ## 10. Build outputs
 
 After a successful build, the important generated files are:

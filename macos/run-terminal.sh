@@ -114,6 +114,15 @@ if [ -n "${RIOOS_9P:-}" ]; then
         _i=$((_i + 1))
     done
 fi
+# Touch screen: a GTK window (Termux:X11 in "direct touch" mode, Wayland, a touch laptop) hands finger events only to a multi-touch device, so
+# without one the touches go nowhere. QEMU 8.1+ has virtio-multitouch; the kernel turns the first finger into the pointer. RIOOS_TOUCH=0 leaves it out.
+if [ "${RIOOS_TOUCH:-1}" != "0" ]; then
+    if "$QEMU" -device help 2>&1 | grep -Fq "name \"virtio-multitouch-device\""; then
+        EXTRA+=(-device virtio-multitouch-device)
+    else
+        echo "NOTE: this QEMU build has no virtio-multitouch-device (needs QEMU 8.1 or newer): touch events will not reach RioOS; the mouse still works." >&2
+    fi
+fi
 
 exec "$QEMU" \
     -M virt,gic-version=2,virtualization=on \

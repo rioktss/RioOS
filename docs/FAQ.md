@@ -85,6 +85,12 @@ Since 1.17.0 dark mode (a light theme for the application windows), brightness (
 
 Not any more for commands that print, wait on the network or `sleep` (since 1.17.0, the console, the network wait loop and `sleep` run the GUI too, and `display status` shows the longest gap between two frames). Ctrl+C breaks such a command from the serial console, the keyboard or the Terminal app. A built-in command that computes silently for a long time still holds the shell thread, and the GUI stops until it ends. See [GUI.md](./GUI.md), *The GUI during long shell commands*.
 
+## Does the touch screen work (Termux:X11, a phone, a touch laptop)?
+
+Yes, since 1.18.0, in a QEMU window that sends touch events (GTK, which is the default of the Termux / Linux scripts): a finger taps, drags, swipes and scrolls like the mouse, and the on-screen keyboard works. The run scripts add `virtio-multitouch-device`
+(QEMU 8.1 or newer; `RIOOS_TOUCH=0` leaves it out). In Termux:X11 choose the touchscreen input mode **Direct touch** in its preferences. Only the first finger counts (no pinch / two-finger gestures). This was tested here by feeding the same event frames
+that the GTK window sends (QMP) - not on a phone. A **Raspberry Pi touch screen** is not supported yet (that needs a driver for the DSI touch controller or USB HID touch reports on real hardware).
+
 ## Does QEMU keep a CPU core busy while RioOS is idle?
 
 Not since 1.15.1. Earlier versions polled their input devices in a loop and QEMU showed 100 % of one host core even at an empty prompt (in every mode, `serial` included).

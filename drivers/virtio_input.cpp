@@ -28,6 +28,7 @@
 #include "console.h"
 #include "usb.h"
 #include "input.h"
+#include "touch_mt.h"
 
 #define V_DEVICE_ID          0x008U
 #define V_DEVICE_FEATURES    0x010U
@@ -55,7 +56,9 @@
 #define STATUS_FEATURES_OK    0x08U
 #define STATUS_FAILED         0x80U
 #define DESC_WRITE            2U
-#define QUEUE_COUNT           8U
+/* QEMU drops a whole SYN frame when the queue does not have a free buffer for every event of it. A touch frame holds up to 5 events per
+   finger (SLOT, TRACKING_ID, BTN_TOUCH, X, Y) + SYN, so ten fingers need 51: use QEMU's maximum (64, like Linux's virtio_input driver). */
+#define QUEUE_COUNT           64U
 #define INPUT_DEVICE_COUNT    4U
 #define INPUT_EV_REL          2U
 #define INPUT_REL_X           0U
@@ -71,10 +74,12 @@
 #define INPUT_SYN_REPORT      0U
 #define INPUT_ABS_X           0U
 #define INPUT_ABS_Y           1U
+#define INPUT_ABS_MT_POS_X    TOUCH_ABS_MT_POS_X
+#define INPUT_ABS_MT_POS_Y    TOUCH_ABS_MT_POS_Y
 #define INPUT_BTN_LEFT        272U
 #define INPUT_BTN_TOUCH       330U
-#define INPUT_BTN_GEAR_UP     336U
-#define INPUT_BTN_GEAR_DOWN   337U
+#define INPUT_BTN_GEAR_UP     337U   /* 0x151 (Linux: BTN_GEAR_DOWN = 0x150, BTN_GEAR_UP = 0x151); QEMU sends the wheel as these keys to devices without a wheel axis */
+#define INPUT_BTN_GEAR_DOWN   336U
 
 struct VirtqDesc { uint64_t addr; uint32_t len; uint16_t flags; uint16_t next; };
 struct VirtqAvail { uint16_t flags; uint16_t idx; uint16_t ring[QUEUE_COUNT]; uint16_t used_event; };
@@ -103,6 +108,9 @@ struct InputDevice
     int32_t scroll_delta;
     uint32_t scroll_dirty;
     uint32_t scroll_ready;
+    int is_multitouch;           /* a touch screen: contacts (ABS_MT_*) drive the pointer, BTN_TOUCH / ABS_X / ABS_Y are ignored */
+    int ignore_btn_touch;        /* QEMU's tablet gets BTN_TOUCH = 1 from a touch and never BTN_TOUCH = 0: it would press for ever */
+    TouchMt mt;
 };
 
 static InputDevice devices[INPUT_DEVICE_COUNT];
@@ -178,7 +186,26 @@ static void read_device_config(InputDevice* d, uint32_t fallback_index)
 
     d->abs_min_x = 0; d->abs_max_x = 32767;
     d->abs_min_y = 0; d->abs_max_y = 32767;
-    if (d->is_pointer && !d->is_relative_pointer)
+    d->is_multitouch = 0;
+    d->ignore_btn_touch = name_contains(d->name, "Tablet");
+    if (!name_contains(d->name, "Keyboard"))
+    {
+        /* A touch screen is recognised by what it can do, not by its name: it reports the position range of a contact. */
+        uint32_t size = 0;
+        uint32_t min_x = config_read_u32(d, INPUT_CFG_ABS_INFO, INPUT_ABS_MT_POS_X, 0, &size);
+        uint32_t max_x = config_read_u32(d, INPUT_CFG_ABS_INFO, INPUT_ABS_MT_POS_X, 4, &size);
+        uint32_t sx = size;
+        uint32_t min_y = config_read_u32(d, INPUT_CFG_ABS_INFO, INPUT_ABS_MT_POS_Y, 0, &size);
+        uint32_t max_y = config_read_u32(d, INPUT_CFG_ABS_INFO, INPUT_ABS_MT_POS_Y, 4, &size);
+        if (sx >= 8U && size >= 8U && (int32_t)max_x > (int32_t)min_x && (int32_t)max_y > (int32_t)min_y)
+        {
+            d->is_multitouch = 1;
+            d->is_pointer = 1;
+            d->is_relative_pointer = 0;
+            touch_mt_init(&d->mt, (int32_t)min_x, (int32_t)max_x, (int32_t)min_y, (int32_t)max_y);
+        }
+    }
+    if (d->is_pointer && !d->is_relative_pointer && !d->is_multitouch)
     {
         uint32_t size = 0;
         uint32_t min_x = config_read_u32(d, INPUT_CFG_ABS_INFO, INPUT_ABS_X, 0, &size);
@@ -244,6 +271,8 @@ static int init_one(uint32_t index)
     d->is_pointer = 0; d->is_relative_pointer = 0;
     d->pointer_x = 16384; d->pointer_y = 16384; d->pointer_down = 0; d->pointer_dirty = 0;
     d->scroll_delta = 0; d->scroll_dirty = 0; d->scroll_ready = 0;
+    d->is_multitouch = 0;
+    d->ignore_btn_touch = 0;
     d->name[0] = '\0';
     if (!virtio_mmio_find_device_instance(VIRTIO_INPUT_ID, index, &d->base, &size, &irq)) return 0;
     (void)size; (void)irq;
@@ -367,6 +396,8 @@ void virtio_input_init()
     else uart_puts("VirtIO input: keyboard unavailable (serial fallback remains).\r\n");
     if (pointer) uart_puts("VirtIO input: tablet/pointer ready.\r\n");
     else uart_puts("VirtIO input: tablet unavailable (keyboard input remains).\r\n");
+    for (uint32_t i = 0; i < INPUT_DEVICE_COUNT; ++i)
+        if (devices[i].ready && devices[i].is_multitouch) { uart_puts("VirtIO input: touch screen ready.\r\n"); break; }
     if (found && !keys && !pointer) uart_puts("VirtIO input: device identity was not recognized; check QEMU VirtIO input models.\r\n");
 }
 
@@ -389,6 +420,21 @@ int virtio_input_pointer_ready()
     for (uint32_t i = 0; i < INPUT_DEVICE_COUNT; ++i)
         if (devices[i].ready && devices[i].is_pointer) return 1;
     return 0;
+}
+
+/* The pointer that mouse buttons and the wheel belong to: QEMU sends them to whichever of the tablet and the touch screen it activated last,
+   so a click can arrive on the touch screen's queue. */
+static InputDevice* mouse_target()
+{
+    InputDevice* relative = 0;
+    for (uint32_t i = 0; i < INPUT_DEVICE_COUNT; ++i)
+    {
+        InputDevice* d = &devices[i];
+        if (!d->ready || !d->is_pointer || d->is_multitouch) continue;
+        if (!d->is_relative_pointer) return d;
+        if (!relative) relative = d;
+    }
+    return relative;
 }
 
 static int virtio_input_poll_virtio(struct RioInputEvent* event)
@@ -453,6 +499,32 @@ static int virtio_input_poll_virtio(struct RioInputEvent* event)
             return 1;
         }
 
+        if (device->is_multitouch)
+        {
+            /* a touch screen: only the contacts count (QEMU never sends BTN_TOUCH = 0, a real one sends ABS_X / ABS_Y copies of the first contact) */
+            int32_t tx = 0, ty = 0;
+            uint32_t tp = 0;
+            if (touch_mt_feed(&device->mt, raw.type, raw.code, raw.value, &tx, &ty, &tp))
+            {
+                device->pointer_x = tx;
+                device->pointer_y = ty;
+                device->pointer_down = tp;
+                event->kind = RIO_INPUT_POINTER;
+                event->x = tx;
+                event->y = ty;
+                event->pressed = tp;
+                return 1;
+            }
+            /* mouse buttons, the wheel and the SYN that closes them were routed here: handle them as the mouse's own */
+            InputDevice* mouse = mouse_target();
+            if (!mouse) continue;
+            if ((raw.type == INPUT_EV_SYN && raw.code == INPUT_SYN_REPORT) ||
+                (raw.type == INPUT_EV_KEY && raw.code != INPUT_BTN_TOUCH) ||
+                (raw.type == INPUT_EV_REL && raw.code == INPUT_REL_WHEEL))
+                device = mouse;
+            else continue;
+        }
+
         if (raw.type == INPUT_EV_ABS && !device->is_relative_pointer)
         {
             if (raw.code == INPUT_ABS_X) { device->pointer_x = normalize_axis(raw.value, device->abs_min_x, device->abs_max_x); device->pointer_dirty = 1; }
@@ -497,7 +569,7 @@ static int virtio_input_poll_virtio(struct RioInputEvent* event)
                 device->scroll_dirty = 1;
             }
         }
-        else if (raw.type == INPUT_EV_KEY && (raw.code == INPUT_BTN_LEFT || raw.code == INPUT_BTN_TOUCH))
+        else if (raw.type == INPUT_EV_KEY && (raw.code == INPUT_BTN_LEFT || (raw.code == INPUT_BTN_TOUCH && !device->ignore_btn_touch)))
         {
             device->pointer_down = raw.value != 0 ? 1U : 0U;
             device->pointer_dirty = 1;

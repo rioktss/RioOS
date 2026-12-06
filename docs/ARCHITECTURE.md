@@ -413,3 +413,12 @@ free it before returning; the listing is capped at 400 entries and folders are r
 
 **Render caches.** A shadow (`ShadowSprite`) or home icon (`IconSprite`) that was drawn with the same arguments in the previous frame is kept as a premultiplied sprite and blitted; see [GUI.md](./GUI.md), *Render caches*.
 
+## Touch screen (v1.18.0)
+
+`include/touch_mt.h` is a small header-only state machine (`TouchMt`, `touch_mt_feed`) fed with the raw `virtio_input_event` stream of a multi-touch device: `ABS_MT_SLOT` selects a slot, `ABS_MT_TRACKING_ID >= 0` starts a contact and `-1` ends it,
+`ABS_MT_POSITION_X/Y` move it, and the `SYN_REPORT` that closes the frame emits one pointer event (x, y, pressed) if the **primary** contact changed. The primary contact is the first one that started while none was active; other contacts are tracked
+(so that their end is understood) but never move the pointer; when the primary ends the pointer is released at its last position and the others stay ignored until a new contact starts. Coordinates are normalised to 0..32767 from the axis range
+the device reports, so the result looks exactly like the tablet's and the GUI needs nothing new.
+
+`drivers/virtio_input.cpp` decides whether a device is a touch screen from its `EV_ABS` configuration, ignores `BTN_TOUCH` / `ABS_X` / `ABS_Y` on it, and passes the mouse buttons, the wheel and their `SYN` that QEMU routes to it (QEMU sends buttons to
+the input handler activated last) on to the mouse device. The event queue has 64 buffers because QEMU discards a whole frame that does not fit.

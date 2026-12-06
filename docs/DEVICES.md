@@ -12,6 +12,7 @@ defaults are unchanged:
 | `RIOOS_GPU=virtio` | virtio-gpu instead of ramfb (terminal scripts; `run-gui` uses virtio-gpu by default, `RIOOS_GPU=ramfb` selects the fallback) |
 | `RIOOS_MODE=serial\|terminal\|gui` | initial display mode of `run-gui` (default `gui`), passed to the guest as fw_cfg `opt/rioos/display`; `run.sh` / `run-terminal.sh` pass nothing and the guest defaults to the text terminal (serial when there is no display) |
 | `RIOOS_TZ=<minutes>` | `run-gui`: time zone of the GUI clock in minutes east of UTC (default: the host's, e.g. `420`), fw_cfg `opt/rioos/tz`; in the guest use `tz +07:00` |
+| `RIOOS_TOUCH=0` | leave out `virtio-multitouch-device` (a touch screen device is added by the GUI / terminal window scripts by default when QEMU has it, QEMU 8.1+) |
 | `RIOOS_USB=1` | `qemu-xhci` + `usb-kbd` + `usb-tablet` |
 | `RIOOS_SOUND=<driver>` | `virtio-sound` with a host audio driver (`pa`, `alsa`, `coreaudio`, `dsound`, `sdl`, `wav`); `1` = platform default; `wav` writes `$RIOOS_WAV` (default `rioos-audio.wav`) |
 | `RIOOS_9P=<dir>[,<dir2>]` | host folders as virtio-9p shares `share0`, `share1` (not on Windows: QEMU there has no virtfs) |
@@ -67,3 +68,16 @@ a file changed twice within the same nanosecond-timestamp tick with identical si
 
 `python3 tests/qemu_devices.py [qemu] [usb gpu sound 9p]` (also run by `tests/qemu_regression.py`; a session is skipped with a `SKIP` line when the QEMU build lacks the device — virtio-9p needs virtfs, virtio-sound needs the `wav` audio backend).
 `tests/fs9p_host_test.cpp` (run by `linux/build.sh`) exercises the 9p mirror against an in-memory 9P server, also under ASan/UBSan.
+
+## virtio-multitouch (1.18.0)
+
+A QEMU window whose toolkit sends *touch events* (GTK: Termux:X11 in *Direct touch* mode, a Wayland / X11 desktop with a touch screen) gives the fingers to a multi-touch device and to nothing else, so
+`virtio-tablet-device` (the mouse) never sees them. The `run-gui` and `run-terminal` scripts add `-device virtio-multitouch-device` (QEMU 8.1+; `RIOOS_TOUCH=0` leaves it out; they print a note when QEMU is older).
+
+* The driver (`drivers/virtio_input.cpp`) recognises a touch screen by its `EV_ABS` configuration (`ABS_MT_POSITION_X/Y` with a range), not by its name, tracks up to 10 slots (`ABS_MT_SLOT`, `ABS_MT_TRACKING_ID`) and turns **the first
+  contact into the pointer** (press, move, release); the other fingers are tracked but do not move it. `include/touch_mt.h` holds this state machine (header only, run by `tests/touch_host_test.cpp` as well).
+* QEMU sends `BTN_TOUCH = 1` with every contact frame and never `BTN_TOUCH = 0`, so `BTN_TOUCH` and `ABS_X` / `ABS_Y` are ignored on the tablet and the touch screen.
+* QEMU delivers mouse buttons and the wheel to the input device it activated last; with a tablet and a touch screen that can be the touch screen (which has no wheel axis: the wheel arrives as `BTN_GEAR_UP` / `BTN_GEAR_DOWN`), so the driver hands
+  keys, the wheel and their `SYN` that arrive on the touch screen to the mouse. Both device orders are tested.
+* The virtio-input event queue has 64 buffers (QEMU's maximum): QEMU drops a whole `SYN` frame when the queue lacks a free buffer for any of its events, and a frame of ten fingers has 51 events (with 8 buffers, multi-finger frames, including the "finger up" one, were lost).
+* Boot log: `VirtIO input: touch screen ready.` Not covered: a real touch panel (Raspberry Pi DSI touch screen, USB HID multi-touch reports): there is no driver for those yet.

@@ -91,6 +91,11 @@ if ($env:RIOOS_SOUND -and $env:RIOOS_SOUND -ne "0") {
     $Extra += @("-device", "virtio-sound-device,audiodev=snd0")
 }
 if ($env:RIOOS_9P) { throw "RIOOS_9P: virtio-9p (virtfs) is not available in QEMU for Windows." }
+# Touch screen: an SDL / GTK window hands finger events only to a multi-touch device (QEMU 8.1+ has virtio-multitouch); RIOOS_TOUCH=0 leaves it out.
+if ($env:RIOOS_TOUCH -ne "0") {
+    if ($DeviceHelp.Contains("virtio-multitouch-device")) { $Extra += @("-device", "virtio-multitouch-device") }
+    else { Write-Host "NOTE: this QEMU build has no virtio-multitouch-device (needs QEMU 8.1 or newer): touch events will not reach RioOS; the mouse still works." }
+}
 
 Write-Host "RioOS GUI window: QEMU ($Display). Ctrl+Alt+F1 = text terminal, Ctrl+Alt+F2 = GUI; the shell also works in this console."
 

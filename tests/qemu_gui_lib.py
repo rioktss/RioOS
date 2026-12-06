@@ -61,7 +61,7 @@ def read_ppm(path):
 
 class Guest:
     def __init__(self, display="gui", gpu="virtio", extra=(), tz=420, mem="128M", smp=None, fwcfg=True, keep_disk=False,
-                 devices=True, serial_only=False, disk_from=None):
+                 devices=True, serial_only=False, disk_from=None, touch=None):
         self.tmp = tempfile.mkdtemp(prefix="rioos-gui-")
         self.disk = os.path.join(self.tmp, "disk.img")
         shutil.copy(disk_from or os.path.join(ROOT, "storage", "disk.img"), self.disk)
@@ -76,7 +76,21 @@ class Guest:
         if have_user_net(args[0]): args += ["-netdev", "user,id=n1,ipv4=on,ipv6=off", "-device", "virtio-net-device,netdev=n1"]
         if gpu == "virtio": args += ["-device", "virtio-gpu-device"]
         elif gpu == "ramfb": args += ["-device", "ramfb"]
-        if devices: args += ["-device", "virtio-keyboard-device", "-device", "virtio-tablet-device"]
+        # touch screen (virtio-multitouch), as the run scripts add it: after the tablet. Modes of RIOOS_TEST_TOUCH:
+        #   1 / only: the device is there, taps and drags use the mouse / the fingers;  first / first-only: the same with the device BEFORE the tablet
+        # (QEMU sends mouse buttons and the wheel to the input device it activated last, so both orders must work)
+        # (default: the device is there, like the run scripts add it; RIOOS_TEST_TOUCH=0 leaves it out)
+        mode = os.environ.get("RIOOS_TEST_TOUCH", "1")
+        if touch is None: touch = mode != "0"
+        self.touch_dev = bool(touch and devices)
+        self.touch_first = bool(self.touch_dev and (touch == "first" or (touch is True and mode.startswith("first"))))
+        self.touch_only = self.touch_dev and mode.endswith("only")
+        if devices:
+            args += ["-device", "virtio-keyboard-device"]
+            if self.touch_first: args += ["-device", "virtio-multitouch-device"]
+            args += ["-device", "virtio-tablet-device"]
+            if self.touch_dev and not self.touch_first: args += ["-device", "virtio-multitouch-device"]
+        self.fingers = {}
         if fwcfg and display:
             args += ["-fw_cfg", "name=opt/rioos/display,string=%s" % display, "-fw_cfg", "name=opt/rioos/tz,string=%d" % tz]
         if smp: args += ["-smp", str(smp)]
@@ -155,13 +169,61 @@ class Guest:
         self.qmp({"execute": "input-send-event", "arguments": {"events": [{"type": "btn", "data": {"button": "left", "down": down}}]}})
 
     def tap(self, px, py, hold=0.08):
+        if self.touch_only: return self.touch_tap(px, py, hold)
         self.move(px, py); time.sleep(0.1); self.button(True); time.sleep(hold); self.button(False); time.sleep(0.12)
 
     def drag(self, x0, y0, x1, y1, steps=12, step_delay=0.03):
+        if self.touch_only: return self.touch_drag(x0, y0, x1, y1, steps, step_delay)
         self.move(x0, y0); time.sleep(0.1); self.button(True); time.sleep(0.08)
         for i in range(1, steps + 1):
             self.move(x0 + (x1 - x0) * i // steps, y0 + (y1 - y0) * i // steps); time.sleep(step_delay)
         time.sleep(0.05); self.button(False); time.sleep(0.15)
+
+    # ---- touch (what QEMU's GTK window sends for fingers: one frame per change, all active slots every time) ----
+    def _touch_frame(self, num_slot, kind):
+        """kind: begin | update | end for slot num_slot; the other active slots are re-sent as updates, like console_handle_touch_event"""
+        ev = []
+        for i in range(10):
+            f = self.fingers.get(i)
+            if f is None: continue
+            t = kind if i == num_slot else "update"
+            if t == "end":
+                ev.append({"type": "mtt", "data": {"type": "end", "slot": i, "tracking-id": -1, "axis": "x", "value": 0}})
+                continue
+            ev.append({"type": "mtt", "data": {"type": t, "slot": i, "tracking-id": f[2], "axis": "x", "value": 0}})
+            ev.append({"type": "btn", "data": {"button": "touch", "down": True}})
+            ev.append({"type": "mtt", "data": {"type": "data", "slot": i, "tracking-id": f[2], "axis": "x", "value": f[0]}})
+            ev.append({"type": "mtt", "data": {"type": "data", "slot": i, "tracking-id": f[2], "axis": "y", "value": f[1]}})
+        if ev: self.qmp({"execute": "input-send-event", "arguments": {"events": ev}})
+
+    @staticmethod
+    def _norm(px, py):
+        return int(px * 32767 / (FB_W - 1)), int(py * 32767 / (FB_H - 1))
+
+    def touch_down(self, px, py, slot=0):
+        ax, ay = self._norm(px, py)
+        self.fingers[slot] = [ax, ay, slot]
+        self._touch_frame(slot, "begin")
+
+    def touch_move(self, px, py, slot=0):
+        if slot not in self.fingers: return
+        ax, ay = self._norm(px, py)
+        self.fingers[slot][0] = ax; self.fingers[slot][1] = ay
+        self._touch_frame(slot, "update")
+
+    def touch_up(self, slot=0):
+        if slot not in self.fingers: return
+        self._touch_frame(slot, "end")
+        del self.fingers[slot]
+
+    def touch_tap(self, px, py, hold=0.08):
+        self.touch_down(px, py); time.sleep(hold); self.touch_up(); time.sleep(0.12)
+
+    def touch_drag(self, x0, y0, x1, y1, steps=12, step_delay=0.03):
+        self.touch_down(x0, y0); time.sleep(0.08)
+        for i in range(1, steps + 1):
+            self.touch_move(x0 + (x1 - x0) * i // steps, y0 + (y1 - y0) * i // steps); time.sleep(step_delay)
+        time.sleep(0.05); self.touch_up(); time.sleep(0.15)
 
     def wheel(self, up=True, n=1):
         for _ in range(n):

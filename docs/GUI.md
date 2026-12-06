@@ -1,8 +1,8 @@
-# Native GUI (v1.17.0)
+# Native GUI (v1.18.0)
 
 RioOS can show a **phone-style desktop** (loading screen, lock screen, home screen, Phone, Messages, Clock, Settings, a
 Terminal app and a **Files app** for the kernel's file system, with an **on-screen keyboard** so everything works by touch or
-mouse alone; since 1.17.0 with **real alarm sounds, working Settings and a GUI that keeps running during long shell commands**) in the QEMU window. It is a port of the RioOS V3 web prototype (`RIOOS V3/index.html`, `style.css`, `script.js`),
+mouse alone; since 1.17.0 with **real alarm sounds, working Settings and a GUI that keeps running during long shell commands**; since 1.18.0 with a **touch screen** that works in Termux:X11 and other touch windows) in the QEMU window. It is a port of the RioOS V3 web prototype (`RIOOS V3/index.html`, `style.css`, `script.js`),
 written as **freestanding C++17 inside the kernel**: no HTML, CSS, JavaScript, browser, WebView, Node, Electron, Qt, SDL, X11,
 Wayland, Linux userland or third-party library is involved. The GUI draws with its own software renderer into the frame buffer
 that the kernel already owns.
@@ -122,6 +122,25 @@ serial input always reaches the shell. Switching mode flushes the shell key queu
 
 The GUI maps the pointer (physical -> viewport -> css), turns raw events into gestures (tap, drag, flick velocity, edge swipes), and decides who owns a drag (lock screen, control centre, app, scroller, home pill) so that one gesture never triggers
 two things.
+
+### Touch screen (1.18.0)
+
+A window of QEMU that is touched (Termux:X11 in *Direct touch* mode, a Wayland / X11 desktop with a touch screen, a touch laptop) hands the fingers to a
+**multi-touch** input device and to nothing else; the tablet that carries the mouse never sees them, which is why a phone screen did nothing before 1.18.0.
+The run scripts therefore add `-device virtio-multitouch-device` (QEMU 8.1 or newer; `RIOOS_TOUCH=0` leaves it out) and the virtio-input driver
+recognises it **by what it reports** (the position range of `ABS_MT_POSITION_X/Y`), not by its name.
+
+* **First finger = the pointer.** The state machine is `include/touch_mt.h` (header only, so the host test runs the very same code as the driver): slot and
+  tracking id decide when a contact starts and ends, the first contact becomes press / move / release at 0..32767 like the tablet, further fingers are
+  tracked but ignored until the first one is lifted; when it is lifted the pointer is released at once (the other fingers do not take over), and the next new
+  contact starts a new gesture. Everything the GUI knows (taps, drags, flicks, edge swipes, the lock-screen swipe, sliders, the on-screen keyboard) therefore works with a finger
+  unchanged, because it receives the same `pointer(x, y, pressed)` events as from the mouse.
+* **QEMU quirks handled:** QEMU sends `BTN_TOUCH = 1` for every contact frame and never `BTN_TOUCH = 0`; the driver ignores `BTN_TOUCH` on touch screens and on the tablet (it would otherwise
+  look like a button held down for ever). QEMU also sends mouse buttons and the wheel to whichever input device it activated *last*, which can be the touch screen
+  (it depends on the order of the devices): the driver passes buttons, the wheel and their `SYN` that arrive on the touch screen on to the mouse, so click and wheel work with either order
+  (both orders are tested).
+* Touch events from a real touch screen that also sends `ABS_X/ABS_Y` copies of the first contact are handled the same way (those axes are ignored).
+* Boot log: `VirtIO input: touch screen ready.`
 
 ### Display modes and ownership
 
@@ -274,7 +293,7 @@ version, bounds of every table, 32-bit checksum); a damaged blob is rejected wit
 * **Terminal:** the kernel shell inside the phone (an addition; the prototype has no terminal), as a fifth icon in the grid.
 * **Files:** (1.16.0) browse the kernel's VFS, open text / binary files, rename, delete (folders with their content), info, new folder / new file, storage card; sixth icon in the grid.
 * **On-screen keyboard:** (1.16.0) letters / numbers / symbols, number pad and a terminal layout; Phone, Messages, Settings, Clock, Files and Terminal can be used completely by touch or mouse. Settings -> Keyboard layar switches it off.
-* Pointer, wheel and keyboard on virtio devices and USB; switching modes any number of times; fallbacks: ramfb instead of virtio-gpu, and no display.
+* Pointer, wheel and keyboard on virtio devices and USB; **a touch screen (1.18.0)**: the first finger is the pointer, so tap / drag / swipe / sliders / on-screen keyboard work with a finger in Termux:X11; switching modes any number of times; fallbacks: ramfb instead of virtio-gpu, and no display.
 
 ## 4. Differences from the RioOS V3 prototype (honest list)
 
@@ -296,6 +315,10 @@ version, bounds of every table, 32-bit checksum); a damaged blob is rejected wit
 * **Clock / Settings:** the Alarm tab can add and switch alarms but has **no edit or delete** (as in the prototype; switch an alarm off, or remove its `alarm=` line from `gui.conf` while the GUI is stopped); Wi-Fi, mobile data, hotspot, Bluetooth, vibration and battery saver
   only store the choice; the brightness is a software dimming of the QEMU window, not a backlight. Alarms and the timer ring only **while GUI mode runs** (not in
   `terminal` or `serial` mode, and not while the machine is off); a sound needs a sound card (`RIOOS_SOUND=...`).
+* **Touch (1.18.0):** one finger only (the first contact is the pointer; a second finger is ignored, so no pinch, no two-finger scroll, no multi-touch gestures), no pressure / stylus / hover,
+  no long-press menu. It works in a QEMU window whose toolkit sends touch events (GTK; Termux:X11 must be in *Direct touch* mode, see BUILD_AND_RUN.md), needs QEMU 8.1+ (`virtio-multitouch-device`)
+  and was verified here only by feeding the same event frames through QMP: a real phone screen, Termux:X11 itself and the SDL backend (which sends mouse events, so it never needed this) were not tried on hardware.
+  A **Raspberry Pi touch screen** (DSI / USB HID touch panels on real hardware) is not supported yet: there is no driver for it (the USB HID code handles absolute pointers, not multi-touch reports).
 * The console model is not reflowed when the Terminal app resizes it; long lines are clipped in the app window.
 * 2D only: no 3D/virgl, no hardware cursor, no resolution change (fixed 1024x768 scanout), QEMU `virt` only; real hardware was not tested.
 * **On-screen keyboard:** US letter layout only; no input method, emoji, swipe typing, auto-correct, key sound or long-press accent popups. It
@@ -343,6 +366,11 @@ except `include/version.h` (the file system API that the Files app calls already
 `drivers/virtio_snd.cpp` (non-blocking stream API), `drivers/{console,input,keyboard,uart}.cpp`, `net/netstack.cpp`, `kernel/{commands,display_mode,interrupt}.cpp`
 (pump hooks, Ctrl+C, `display resetstats`), `include/types.h` (`int16_t`), `include/version.h` (1.17.0).
 
+1.18.0 adds `include/touch_mt.h` (the multi-touch state machine, header only), `tests/touch_host_test.cpp`, `tests/qemu_gui_touch.py`, the `-device virtio-multitouch-device` lines in
+the `run-gui` / `run-terminal` scripts (`termux/`, `linux/`, `macos/`, `windows/`), and changes `drivers/virtio_input.cpp` (touch screen detection, contact handling, routing of mouse
+buttons and the wheel that QEMU sends to the touch device, event queue 8 -> 64 buffers, the swapped `BTN_GEAR_UP` / `BTN_GEAR_DOWN` codes), `tests/qemu_gui_lib.py` (finger helpers, `RIOOS_TEST_TOUCH`),
+`linux/build.sh`, `include/version.h` (1.18.0). The GUI itself (`gui/`) is unchanged: it receives the same pointer events as from the mouse.
+
 Changed (minimal edits, no file deleted): `drivers/console.cpp` + `include/console.h` (attach/detach/headless/resize/cell access),
 `drivers/virtio_input.cpp` + `drivers/usb.cpp` (hotkeys, Delete/Home/End codes, single reader), `drivers/keyboard.cpp` + `include/keyboard.h`
 (dispatcher, `keyboard_inject`), `kernel/kernel.cpp` (display init), `kernel/interrupt.cpp`, `process/thread.cpp`, `process/task.cpp`
@@ -365,13 +393,15 @@ links `gui_assets.o`, then runs the host tests below. The `termux`, `macos` and 
 | `tests/input_host_test.cpp` (ASan + UBSan) | dispatcher: shell queue vs GUI sink, USB/virtio ordering, hotkeys, wheel, overflow, batching, re-entrancy, fuzz |
 | `tests/console_host_test.cpp` | existing console tests + detach/attach/resize/headless |
 | `tests/qemu_gui.py` (sessions `gui apps modes terminal fallback usb osk files`) | real QEMU boots with virtio-gpu: boot into GUI, lock/unlock, every app, clicking, typing, mode switching by hotkey and shell command, Terminal app against the real shell, ramfb fallback, no-display boot, USB keyboard + tablet; **`osk`** (15 checks, real shell): the keyboard slides up in the Terminal app, panel colour and key labels, a command typed by taps only runs in the shell, Backspace and Shift, the handle hides it; the Settings search field raises it and typing filters the list; Messages pans the input bar above it, the typed text shows and a message typed by taps is sent; GUI still running, stack peak below half, no dropped keys (Phone, Clock and the Settings switch are covered by the host tests); **`files`** (29 checks): browse `/`, folders, links, viewer (text and hex), sheet, info, rename by on-screen keyboard taps, new folder / new file, delete of file, link and folder with content, link target kept, `Izin ditolak` at `/`, reopen, no leaks, shell still healthy; screenshots are written as PNG and checked by pixel assertions |
+| `tests/touch_host_test.cpp` (ASan + UBSan, run by `linux/build.sh`) | 1.18.0: the multi-touch state machine of `include/touch_mt.h` with frames shaped like QEMU's GTK window sends them (tap, drag, re-tap, two and ten fingers, the first finger lifted first, out-of-range slots and values, a 4.8-million-event fuzz) |
+| `tests/qemu_gui_touch.py` (sessions `detect finger mixed`) | 1.18.0, real QEMU with `virtio-multitouch-device`, fingers fed through QMP the way the GTK window feeds them: boot message, swipe-to-unlock, tap, the second finger ignored, the first finger released while another is down, no stuck press, a finger dragging the brightness slider, ten random fingers, mouse + fingers + wheel with the touch device before and after the tablet |
 | `tests/gui_host_v117.inc` (part of `gui_host_test.cpp`) | 1.17.0: settings file format and a fuzz of it, time zone table, persistence (debounce, one write per drag, no rewrite of the same content, restart reads it back), light theme and dimming pixel by pixel, wallpapers and previews in both themes, synthesised sound (frequency, envelope, volume, priority, device vanishing mid-sound), the alarm service (minute detection, catch-up, snooze, clock jumps, no sound card, ring screen), timer ring, Phone ring-back tone, every Settings page, **render caches (the screen with and without sprites is identical)**, no leaks |
 | `tests/qemu_gui_v117.py` (sessions `pump ctrlc persist sound`) | real QEMU: GUI frame gaps during `sleep`, `ping`, `seq 1 20000`, `find /`; Ctrl+C from serial, virtio keyboard and the GUI Terminal; dark mode, brightness, wallpaper and time zone survive a reboot with the same disk image and the file reads back; the alarm and timer reach a virtio-sound device (QEMU `wav` capture: frequencies, burst pattern, volume as amplitude, stop on Berhenti, ring on the lock screen) |
 | `tests/qemu_perf.py`, `tests/gui_bench.sh` (developer) | boot / idle CPU / latency / throughput / GUI cost per frame on QEMU for two builds side by side, and the host cost of a GUI frame per scenario (`bash tests/gui_bench.sh prof` prints a gprof profile) |
 | `tests/qemu_regression.py`, `qemu_devices.py`, `qemu_net_tests.py` | the 1.14 regression suites (the GUI sessions are chained into `qemu_regression.py`; skip with `RIOOS_SKIP_GUITESTS=1`) |
 | `tools/gui_ref_shot.py` + `tools/gui_compare.py` (developer) | renders the original page in headless Chromium at the same scale and reports the mean pixel difference per screen (lock 0.74, home 0.94, control centre 8.96, placeholder 0.17, Phone 0.48, Settings 1.73, Messages 0.55/0.35, Clock 0.38, on a 0-255 scale) |
 
-Test results for this release (build, host tests, QEMU sessions, regression) are in `tests/TEST_MATRIX.md`, Round 15 (1.17.0); Round 14 is 1.16.0 and Round 12 the 1.15.0 GUI release.
+Test results for this release (build, host tests, QEMU sessions, regression) are in `tests/TEST_MATRIX.md`, Round 16 (1.18.0); Round 15 is 1.17.0, Round 14 is 1.16.0 and Round 12 the 1.15.0 GUI release.
 
 ### Screenshots
 

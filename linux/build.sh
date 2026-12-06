@@ -86,7 +86,7 @@ if [[ "$CLEAN" -eq 1 ]]; then
     rm -f "$HOST_TOOLS"/fd_host_test
     rm -f "$HOST_TOOLS"/process_host_test
     rm -f "$HOST_TOOLS"/scheduler_process_host_test
-    rm -f "$HOST_TOOLS"/input_host_test "$HOST_TOOLS"/gui_host_test
+    rm -f "$HOST_TOOLS"/input_host_test "$HOST_TOOLS"/gui_host_test "$HOST_TOOLS"/touch_host_test
     rm -f "$HOST_TOOLS"/smp_host_test "$HOST_TOOLS"/console_host_test "$HOST_TOOLS"/sha_host_test "$HOST_TOOLS"/tls_host_test
 fi
 
@@ -423,6 +423,8 @@ host_san_build() {
 }
 host_san_build "$HOST_TOOLS/input_host_test" -Wall -Wextra -pedantic -iquote include -DHOST_TEST tests/input_host_test.cpp
 "$HOST_TOOLS/input_host_test" > /dev/null
+host_san_build "$HOST_TOOLS/touch_host_test" -Wall -Wextra -pedantic -iquote include -DHOST_TEST tests/touch_host_test.cpp
+"$HOST_TOOLS/touch_host_test" > /dev/null
 GUI_HOST_SRC=()
 for f in gui/graphics/*.cpp gui/components/*.cpp gui/core/*.cpp gui/desktop/*.cpp gui/apps/*.cpp; do
     [[ "$f" == */platform_kernel.cpp ]] || GUI_HOST_SRC+=("$f")

@@ -226,3 +226,10 @@ Not implemented: secondary CPU release, per-CPU stacks/state, interrupt routing 
 - Tests: host tests (75620 checks, ASan + UBSan), `tests/qemu_gui_v117.py` on the real kernel, chained into `qemu_regression.py`. See [GUI.md](./GUI.md) and `tests/TEST_MATRIX.md`, Round 15.
 - Not done: Wi-Fi / Bluetooth / mobile data / battery as real devices (QEMU `virt` has none), a real backlight, edit or delete of alarms, per-app volume, alarms while GUI mode is off (`terminal`, `serial`), a Settings page for the sound card (rate, device), light theme for the home and lock screens.
 
+## Touch screen (v1.18.0)
+
+- **Done:** a touch screen in QEMU windows that send touch events (Termux:X11 *Direct touch*, GTK on Wayland / X11 with a touch panel): `virtio-multitouch-device` is added by the run scripts, the virtio-input driver turns the first contact into
+  the pointer (`include/touch_mt.h`), mouse buttons and the wheel keep working with both input devices present (in both device orders), the event queue grew from 8 to 64 buffers (QEMU drops frames that do not fit), and the swapped `BTN_GEAR_UP` / `BTN_GEAR_DOWN` codes were fixed.
+- Tests: `tests/touch_host_test.cpp` (state machine, ASan + UBSan, fuzz), `tests/qemu_gui_touch.py` (41 checks on the real kernel), and `tests/qemu_gui.py` / `tests/qemu_gui_v117.py` run by finger alone (`RIOOS_TEST_TOUCH=only`) and with the touch device before the tablet (`RIOOS_TEST_TOUCH=first`).
+- **Next (Raspberry Pi):** a driver for the real touch panel: the official 7" DSI display (FT5x06 controller over I2C, needs an I2C driver and the Pi's interrupt / mailbox setup) and USB HID touch screens (multi-touch report parsing in `drivers/usb_*`; today only absolute pointers are handled). Both reuse `touch_mt.h`.
+- Not done: more than one finger (pinch, two-finger scroll, edge gestures with several fingers), long-press, pressure / stylus, palm rejection, kinetic scrolling tuned for a finger, touch-aware layout (bigger hit targets) - the GUI treats a finger exactly like the mouse.

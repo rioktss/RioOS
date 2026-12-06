@@ -30,7 +30,7 @@
 #
 # The GUI is drawn by the kernel itself (gui/, software renderer) on a virtio-gpu 2D scanout (RIOOS_GPU=ramfb falls
 # back to the ramfb surface). Keyboard, mouse and wheel come from the VirtIO keyboard + tablet devices, so no mouse
-# grab is needed. The serial console stays attached to this host terminal: the shell always works there.
+# grab is needed; a touch screen (Termux:X11 "Direct touch", RIOOS_TOUCH=0 turns it off) comes from virtio-multitouch. The serial console stays attached to this host terminal: the shell always works there.
 #
 # Switching modes inside the guest:
 #   Ctrl+Alt+F1  text terminal          Ctrl+Alt+F2  GUI       (Ctrl+Shift+F1 / F2 where the host grabs Ctrl+Alt)
@@ -137,6 +137,15 @@ if [ -n "${RIOOS_9P:-}" ]; then
         EXTRA+=(-fsdev "local,id=fs${_i},path=${_d},security_model=none" -device "virtio-9p-device,fsdev=fs${_i},mount_tag=share${_i}")
         _i=$((_i + 1))
     done
+fi
+# Touch screen: a GTK window (Termux:X11 in "direct touch" mode, Wayland, a touch laptop) hands finger events only to a multi-touch device, so
+# without one the touches go nowhere. QEMU 8.1+ has virtio-multitouch; the kernel turns the first finger into the pointer. RIOOS_TOUCH=0 leaves it out.
+if [ "${RIOOS_TOUCH:-1}" != "0" ]; then
+    if "$QEMU" -device help 2>&1 | grep -Fq "name \"virtio-multitouch-device\""; then
+        EXTRA+=(-device virtio-multitouch-device)
+    else
+        echo "NOTE: this QEMU build has no virtio-multitouch-device (needs QEMU 8.1 or newer): touch events will not reach RioOS; the mouse still works." >&2
+    fi
 fi
 
 # boot mode + time zone for the guest (fw_cfg items opt/rioos/display and opt/rioos/tz, read by the kernel at boot)
