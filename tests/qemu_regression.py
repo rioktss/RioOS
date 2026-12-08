@@ -9,6 +9,7 @@ device tests (tests/qemu_devices.py: USB hubs/hot-plug/tablet, virtio-gpu, virti
 native GUI (tests/qemu_gui.py: display modes, input dispatcher, screens and apps, Terminal app, fallbacks),
 GUI v1.17 (tests/qemu_gui_v117.py: pump hooks, Ctrl+C, persistent settings, alarm and volume sounds),
 GUI v1.18 (tests/qemu_gui_touch.py: touch screen through virtio-multitouch, fed like QEMU's GTK window feeds fingers),
+GUI v1.18.1 (tests/qemu_gui_flush.py: rectangle flush, host picture == guest frame buffer; tests/run_scripts_test.sh: launcher scripts),
 idle behaviour (tests/qemu_idle.py: wfi idle, host CPU use, latency, sleep accuracy, tick experiments),
 network extras + HTTPS against tests/qemu_fake_peer2.py.
 """
@@ -136,7 +137,7 @@ check("shell2", log, "hi\r\nmore", "cat: file not found", "==> /home/user/r1.txt
 log = run(C("ls /tmp", "ls /home/user/r1.txt"))
 check("tmp", log, "VFS: tmpfs mounted on /tmp.")
 log = run(C("fastfetch", "fastfetch --plain", "fastfetch -n -p | grep Kernel", "neofetch -h", "fastfetch --bogus", "man fastfetch", "which neofetch"), wait=3)
-check("fastfetch", log, "\x1b[1;36mOS\x1b[0m: RioOS aarch64", "\x1b[0m@\x1b[1;36mRioOS\x1b[0m", "\x1b[100m   ", ".d$$b", "OS: RioOS aarch64", "Kernel: Mykernel 1.18.0", "CPU: Cortex-A72 (1)",
+check("fastfetch", log, "\x1b[1;36mOS\x1b[0m: RioOS aarch64", "\x1b[0m@\x1b[1;36mRioOS\x1b[0m", "\x1b[100m   ", ".d$$b", "OS: RioOS aarch64", "Kernel: Mykernel 1.18.1", "CPU: Cortex-A72 (1)",
       "Memory: ", "Heap: ", "Disk (/): ", "Local IP: ", "Processes: ", "Packages: ", "Scheduler: preemptive, 100 Hz", "usage: fastfetch [--no-logo|-n] [--plain|-p]",
       "unknown option '--bogus'", "NAME: fastfetch", "neofetch: shell built-in")
 piped = log.split(">>> fastfetch -n -p | grep Kernel", 1)[1].split(">>>", 1)[0] if ">>> fastfetch -n -p | grep Kernel" in log else ""
@@ -476,6 +477,26 @@ if os.environ.get("RIOOS_SKIP_TOUCHTESTS") != "1":
         print("\n".join(l for l in out.splitlines() if l.startswith("SKIP") or "FAIL" in l))
         print("  v1.18 tests: %s checks, %s failed" % (m.group(1), m.group(2)))
     else: fails += 1; total += 1; print("  FAIL  v1.18 tests did not finish\n" + (out + r.stderr)[-600:])
+
+# v1.18.1: rectangle flush (host picture == guest frame buffer, pixels per flush) and the launcher scripts (touch mode, display options, stderr filter) against a fake QEMU
+if os.environ.get("RIOOS_SKIP_FLUSHTESTS") != "1":
+    print("== v1.18.1 tests (tests/qemu_gui_flush.py, tests/run_scripts_test.sh): rectangle flush fidelity, launcher scripts")
+    r = subprocess.run([sys.executable, os.path.join(ROOT, "tests", "qemu_gui_flush.py")], capture_output=True, text=True, env=dict(os.environ, QEMU=QEMU))
+    out = r.stdout
+    m = re.search(r"gui flush: (\d+) checks, (\d+) failed", out)
+    if m:
+        total += int(m.group(1)); fails += int(m.group(2))
+        print("\n".join(l for l in out.splitlines() if l.startswith("SKIP") or "FAIL" in l))
+        print("  v1.18.1 flush tests: %s checks, %s failed" % (m.group(1), m.group(2)))
+    else: fails += 1; total += 1; print("  FAIL  v1.18.1 flush tests did not finish\n" + (out + r.stderr)[-600:])
+    r = subprocess.run(["bash", os.path.join(ROOT, "tests", "run_scripts_test.sh")], capture_output=True, text=True)
+    out = r.stdout
+    m = re.search(r"run_scripts_test: (\d+) / (\d+) checks passed", out)
+    if m:
+        total += int(m.group(2)); fails += int(m.group(2)) - int(m.group(1))
+        print("\n".join(l for l in out.splitlines() if l.startswith("FAIL")))
+        print("  launcher script tests: %s of %s checks passed" % (m.group(1), m.group(2)))
+    else: fails += 1; total += 1; print("  FAIL  launcher script tests did not finish\n" + (out + r.stderr)[-600:])
 
 # idle behaviour (tests/qemu_idle.py): the shell thread sleeps in wfi; host CPU per mode, latency, sleep accuracy, tick experiments
 if os.environ.get("RIOOS_SKIP_IDLETESTS") != "1":

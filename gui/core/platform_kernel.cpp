@@ -125,9 +125,9 @@ int plat_fb(uint32_t** px, int* w, int* h, int* stride)
     return 1;
 }
 
-void plat_present(int y0, int y1)
+void plat_present(int x0, int y0, int x1, int y1)
 {
-    fb_present_rows(y0, y1);
+    fb_present_area(x0, y0, x1, y1);
 }
 
 int plat_term_info(PlatTermInfo* info)

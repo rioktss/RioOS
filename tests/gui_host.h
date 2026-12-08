@@ -35,8 +35,9 @@ namespace host
 extern uint32_t now_ms;
 extern int fb_w, fb_h;
 extern unsigned present_calls;
-extern int last_y0, last_y1;
+extern int last_x0, last_x1, last_y0, last_y1;
 extern unsigned long long present_rows;
+extern unsigned long long present_px;
 extern int fail_alloc_after, alloc_calls;
 extern long live_allocs;
 extern long long live_bytes, peak_bytes;     /* heap the GUI holds right now / at most since the last reset */

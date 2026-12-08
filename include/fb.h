@@ -44,6 +44,8 @@ void fb_draw_pixel(int x, int y, uint32_t color);
 void fb_fill_rect(int x, int y, int width, int height, uint32_t color);
 /* Make pixel rows [y0, y1) visible to the display device (cache clean). */
 void fb_present_rows(int y0, int y1);
+/* The same for the rectangle [x0, x1) x [y0, y1) only: just that part is cache-cleaned and sent to the display device. */
+void fb_present_area(int x0, int y0, int x1, int y1);
 void fb_present();
 
 #ifdef HOST_TEST

@@ -226,9 +226,14 @@ Not implemented: secondary CPU release, per-CPU stacks/state, interrupt routing 
 - Tests: host tests (75620 checks, ASan + UBSan), `tests/qemu_gui_v117.py` on the real kernel, chained into `qemu_regression.py`. See [GUI.md](./GUI.md) and `tests/TEST_MATRIX.md`, Round 15.
 - Not done: Wi-Fi / Bluetooth / mobile data / battery as real devices (QEMU `virt` has none), a real backlight, edit or delete of alarms, per-app volume, alarms while GUI mode is off (`terminal`, `serial`), a Settings page for the sound card (rate, device), light theme for the home and lock screens.
 
-## Touch screen (v1.18.0)
+## Touch screen (v1.18.0) and display speed (v1.18.1)
 
-- **Done:** a touch screen in QEMU windows that send touch events (Termux:X11 *Direct touch*, GTK on Wayland / X11 with a touch panel): `virtio-multitouch-device` is added by the run scripts, the virtio-input driver turns the first contact into
+- **v1.18.1 (fix):** on X11 (Termux:X11) QEMU's GTK window rejects touch ids >= 10, so touches died after about ten of them and the warnings flooded the terminal. The launch scripts now default to `RIOOS_TOUCH_MODE=pointer` on X11 (`GDK_CORE_DEVICE_EVENTS=1`, no touch device),
+  filter QEMU's stderr, and offer `RIOOS_ZOOM=off` / `RIOOS_GL=1`; the kernel flushes only the changed rectangle (columns and rows) to the host window. Tests: `tests/run_scripts_test.sh`, `tests/qemu_gui_flush.py`.
+- **Not done / ideas:** a guest that follows the host window size (virtio-gpu display info / EDID: no host scaling at all), several rectangles per frame instead of their bounding box, a text-console flush by rectangle, a virgl 3D path (needs a guest 3D driver: out of scope for the software renderer),
+  an LD_PRELOAD or QEMU patch that maps GTK touch ids to slots 0-9 so that `native` works on X11 too.
+
+- **Done:** a touch screen in QEMU windows that send touch events (GTK on Wayland; on X11 since 1.18.1 as a plain pointer): `virtio-multitouch-device` is added by the run scripts in `native` mode, the virtio-input driver turns the first contact into
   the pointer (`include/touch_mt.h`), mouse buttons and the wheel keep working with both input devices present (in both device orders), the event queue grew from 8 to 64 buffers (QEMU drops frames that do not fit), and the swapped `BTN_GEAR_UP` / `BTN_GEAR_DOWN` codes were fixed.
 - Tests: `tests/touch_host_test.cpp` (state machine, ASan + UBSan, fuzz), `tests/qemu_gui_touch.py` (41 checks on the real kernel), and `tests/qemu_gui.py` / `tests/qemu_gui_v117.py` run by finger alone (`RIOOS_TEST_TOUCH=only`) and with the touch device before the tablet (`RIOOS_TEST_TOUCH=first`).
 - **Next (Raspberry Pi):** a driver for the real touch panel: the official 7" DSI display (FT5x06 controller over I2C, needs an I2C driver and the Pi's interrupt / mailbox setup) and USB HID touch screens (multi-touch report parsing in `drivers/usb_*`; today only absolute pointers are handled). Both reuse `touch_mt.h`.

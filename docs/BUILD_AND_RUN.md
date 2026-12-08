@@ -180,9 +180,29 @@ The source of truth is the runner script itself:
 
 To open the native GUI in a QEMU window, use `linux/run-gui.sh` (`termux/`, `macos/` `run-gui.sh`, `windows/run-gui.ps1`; virtio-gpu, `RIOOS_GPU=ramfb` for the fallback; `Ctrl+Alt+F1` / `Ctrl+Alt+F2` switch between text terminal and GUI). To open the RioOS shell in a QEMU window, use `linux/run-terminal.sh` on Linux/WSL, `termux/run-terminal.sh` on Termux:X11, `macos/run-terminal.sh` on macOS, or `windows/run-terminal.ps1` in PowerShell. Linux and Termux can select SDL with `RIOOS_DISPLAY=sdl` when GTK is unavailable; macOS defaults to Cocoa and can select SDL. The window needs `ramfb` plus VirtIO keyboard/tablet devices (the scripts check for them). The `run` script stays the serial-console option in the host terminal.
 
-**Touch screen (1.18.0).** The GUI and terminal window scripts add `-device virtio-multitouch-device` (QEMU 8.1+) so that a touch screen works: the first finger is the pointer (tap, drag, swipe, sliders, on-screen keyboard); `RIOOS_TOUCH=0` leaves the device out.
-In **Termux:X11** open its preferences and set the touchscreen input mode to **Direct touch** (the other modes make Termux:X11 send mouse events: *Trackpad* moves a pointer like a laptop touchpad, which is the awkward behaviour of earlier versions; a mouse
-always worked). QEMU's GTK window (the default of `termux/run-gui.sh`) then receives real touch events and RioOS reacts to them. The SDL window (`RIOOS_DISPLAY=sdl`) turns touches into mouse events by itself. A second finger is ignored (no pinch, no two-finger scroll).
+**Touch screen (1.18.0; input mode reworked in 1.18.1).** `RIOOS_TOUCH_MODE` selects how fingers reach RioOS:
+
+| `RIOOS_TOUCH_MODE` | What the script does | When |
+|---|---|---|
+| `auto` (default) | `pointer` for a GTK window on X11 (Termux:X11, a Linux desktop), `native` for GTK on Wayland, `off` for SDL / Cocoa / Windows | always a safe choice |
+| `pointer` | a finger acts as the mouse: `GDK_CORE_DEVICE_EVENTS=1` makes QEMU's GTK window use plain pointer events; no touch device is added | the X11 default |
+| `native` | adds `-device virtio-multitouch-device` (QEMU 8.1+): raw multi-touch, the first finger is the pointer | Wayland; **stops working after about ten touches on X11** |
+| `off` | no touch device, no GTK setting (`RIOOS_TOUCH=0` is the older spelling) | |
+
+**Why `pointer` on X11 (the freeze of 1.18.0).** QEMU's GTK window uses the X11 touch id as the slot number of the touch device and accepts the slots 0-9 only. X11 hands out ever growing ids (Termux:X11 printed `Unexpected touch slot number: 89 >= 10` ... `101 >= 10`),
+so the first touches worked and after about ten of them every touch was rejected - and each rejection is a line on the terminal, which can stall QEMU itself. 1.18.1 avoids touch ids altogether (`pointer`) and also filters QEMU's stderr (see below).
+
+In **Termux:X11** open its preferences, *Input*, touchscreen input mode: **Simulated touchscreen** is the most compatible choice (a tap is a left click, a long tap holds the button for dragging, two-finger swipes scroll). *Direct touch* should work too with `pointer`
+(the X server turns the first finger into a pointer), but that depends on Termux:X11 and was not tested here; *Trackpad* moves a pointer like a laptop touchpad. The SDL window (`RIOOS_DISPLAY=sdl`) turns touches into mouse events by itself. A second finger is ignored.
+
+**Speed of the window (1.18.1).** What the scripts and the kernel do about lag, and what you can switch on:
+
+- QEMU's stderr goes through a filter in the script (a pipe): a terminal that cannot keep up (Termux) no longer makes QEMU wait for it; the touch warning above is shown once as a note, all other messages pass unchanged, and QEMU's exit status is kept.
+- The kernel sends only the changed **rectangle** to the host window (columns and rows, 1.18.1; before, full-width rows), so the host copies, scales and paints half of the pixels or less (a scroll in Settings now sends about 24 Kpixels per flush on average instead of up to 786).
+- `RIOOS_ZOOM=off` (GTK): show the picture at its own size (1024x768) instead of scaling it to the window; the scaling is done by the host CPU, which is the most expensive part on a phone. In Termux:X11 set the display resolution (preferences, *Display*)
+  to 1024x768 as well: Android then scales it on the GPU for free.
+- `RIOOS_GL=1` (GTK or SDL): draw the window with OpenGL, so the host GPU scales and shows the picture. Experimental: it needs a QEMU built with OpenGL support and a working GL driver (QEMU stops with `OpenGL support is disabled` otherwise: start again without it).
+- **Not possible:** a real 3D / GPU acceleration of RioOS itself (virgl needs a 3D driver in the guest; RioOS draws with its own software renderer, which costs 0.3 ms of host CPU per frame here). The guest cannot use the phone's GPU; the host-side options above are what helps.
 
 ## 10. Build outputs
 

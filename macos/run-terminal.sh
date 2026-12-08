@@ -114,22 +114,76 @@ if [ -n "${RIOOS_9P:-}" ]; then
         _i=$((_i + 1))
     done
 fi
-# Touch screen: a GTK window (Termux:X11 in "direct touch" mode, Wayland, a touch laptop) hands finger events only to a multi-touch device, so
-# without one the touches go nowhere. QEMU 8.1+ has virtio-multitouch; the kernel turns the first finger into the pointer. RIOOS_TOUCH=0 leaves it out.
-if [ "${RIOOS_TOUCH:-1}" != "0" ]; then
-    if "$QEMU" -device help 2>&1 | grep -Fq "name \"virtio-multitouch-device\""; then
-        EXTRA+=(-device virtio-multitouch-device)
-    else
-        echo "NOTE: this QEMU build has no virtio-multitouch-device (needs QEMU 8.1 or newer): touch events will not reach RioOS; the mouse still works." >&2
+# ---- touch screen --------------------------------------------------------------------------------------------------
+#   RIOOS_TOUCH_MODE=auto | pointer | native | off        (RIOOS_TOUCH=0 is the older spelling of "off")
+#     pointer  a finger acts as the mouse. A GTK window on X11 (Termux:X11, a Linux desktop) is told to use plain pointer events
+#              (GDK_CORE_DEVICE_EVENTS=1) and no multi-touch device is added. Why: QEMU's GTK window uses the X11 touch id as the
+#              slot number of the touch device and accepts the slots 0-9 only, but X11 hands out ever growing ids (Termux:X11: 89,
+#              101, ...), so after about ten touches every touch was rejected ("Unexpected touch slot number") and the screen froze.
+#     native   raw multi-touch through virtio-multitouch (the kernel turns the first finger into the pointer). Fine where the touch
+#              ids stay small (GTK on Wayland); on X11 it stops working after about ten touches.
+#     off      no touch device, no GTK setting.
+#     auto     (default) pointer for GTK on X11, native for GTK on Wayland, off for every other display backend.
+TOUCH_MODE="${RIOOS_TOUCH_MODE:-auto}"
+[ "${RIOOS_TOUCH:-1}" = "0" ] && TOUCH_MODE=off
+case "$TOUCH_MODE" in auto|pointer|native|off) ;; *) echo "ERROR: RIOOS_TOUCH_MODE must be auto, pointer, native or off." >&2; exit 1 ;; esac
+if [ "$TOUCH_MODE" = "auto" ]; then
+    TOUCH_MODE=off
+    if [ "$DISPLAY_BACKEND" = "gtk" ]; then
+        if [ -n "${WAYLAND_DISPLAY:-}" ]; then TOUCH_MODE=native; elif [ -n "${DISPLAY:-}" ]; then TOUCH_MODE=pointer; fi
     fi
 fi
+case "$TOUCH_MODE" in
+    pointer)
+        if [ "$DISPLAY_BACKEND" = "gtk" ]; then export GDK_CORE_DEVICE_EVENTS=1; fi
+        ;;
+    native)
+        if grep -Fq "name \"virtio-multitouch-device\"" <<<"$("$QEMU" -device help 2>&1 || true)"; then
+            EXTRA+=(-device virtio-multitouch-device)
+        else
+            echo "NOTE: this QEMU build has no virtio-multitouch-device (needs QEMU 8.1 or newer): touch events will not reach RioOS; the mouse still works." >&2
+        fi
+        ;;
+esac
 
-exec "$QEMU" \
+# ---- display options (GTK / SDL window) ----------------------------------------------------------------------------------
+#   RIOOS_ZOOM=off   GTK: show the guest picture at its own size instead of scaling it to the window. Scaling is done by the host CPU
+#                    (cairo), so on a phone it is the most expensive part of every frame; off = no scaling (the window gets scroll
+#                    bars where the screen is smaller; in Termux:X11 set the display resolution to 1024x768 and Android scales it on the GPU).
+#   RIOOS_GL=1       GTK / SDL: draw the window with OpenGL (EGL): the picture is a texture and the host GPU scales and shows it. Needs
+#                    a QEMU built with OpenGL support and a working GL driver (experimental; a QEMU without OpenGL stops with an error).
+DISPLAY_ARG="$DISPLAY_BACKEND"
+if [ "$DISPLAY_BACKEND" = "gtk" ] && [ "${RIOOS_ZOOM:-}" = "off" ]; then DISPLAY_ARG="${DISPLAY_ARG},zoom-to-fit=off"; fi
+if { [ "$DISPLAY_BACKEND" = "gtk" ] || [ "$DISPLAY_BACKEND" = "sdl" ]; } && [ -n "${RIOOS_GL:-}" ] && [ "${RIOOS_GL}" != "0" ]; then
+    DISPLAY_ARG="${DISPLAY_ARG},gl=on"        # a QEMU without OpenGL stops with "OpenGL support is disabled": start again without RIOOS_GL
+fi
+
+# QEMU reports every event on stderr, one line each, and a terminal that cannot keep up (Termux!) makes QEMU wait for it: a
+# flood of warnings froze the whole window. QEMU's stderr therefore goes through this filter (a pipe never blocks for long);
+# the touch warning is shown once as a note, everything else passes unchanged. QEMU's exit status is kept.
+rioos_filter_stderr() {
+    local line seen=0
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in
+            *"Unexpected touch slot number"*)
+                if [ "$seen" -eq 0 ]; then
+                    seen=1
+                    echo "NOTE: QEMU rejected a touch (its GTK window accepts the touch ids 0-9 only, X11 hands out ever growing ids). Further messages of this kind are hidden; RIOOS_TOUCH_MODE=pointer avoids it." >&2
+                fi
+                ;;
+            *) printf '%s\n' "$line" >&2 ;;
+        esac
+    done
+}
+
+exec 3>&1
+set +e
+"$QEMU" \
     -M virt,gic-version=2,virtualization=on \
     -global virtio-mmio.force-legacy=false \
     -cpu "$CPU" \
     -m "$MEM" \
-    -display "$DISPLAY_BACKEND" \
+    -display "$DISPLAY_ARG" \
     -serial stdio \
     -monitor none \
     -kernel "$KERNEL" \
@@ -141,4 +195,7 @@ exec "$QEMU" \
     -device virtio-net-device,netdev=n1 \
     -device virtio-keyboard-device \
     -device virtio-tablet-device \
-    ${EXTRA[@]+"${EXTRA[@]}"}
+    ${EXTRA[@]+"${EXTRA[@]}"} \
+    2>&1 1>&3 3>&- | rioos_filter_stderr
+status="${PIPESTATUS[0]}"
+exit "$status"

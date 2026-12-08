@@ -425,6 +425,7 @@ host_san_build "$HOST_TOOLS/input_host_test" -Wall -Wextra -pedantic -iquote inc
 "$HOST_TOOLS/input_host_test" > /dev/null
 host_san_build "$HOST_TOOLS/touch_host_test" -Wall -Wextra -pedantic -iquote include -DHOST_TEST tests/touch_host_test.cpp
 "$HOST_TOOLS/touch_host_test" > /dev/null
+bash tests/run_scripts_test.sh > /dev/null
 GUI_HOST_SRC=()
 for f in gui/graphics/*.cpp gui/components/*.cpp gui/core/*.cpp gui/desktop/*.cpp gui/apps/*.cpp; do
     [[ "$f" == */platform_kernel.cpp ]] || GUI_HOST_SRC+=("$f")

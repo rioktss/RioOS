@@ -1230,7 +1230,9 @@ static void frame_checked()
     gui_frame();
     if (host::present_calls != pc)
     {
-        if (host::present_calls - pc > 1 || host::last_y0 < 0 || host::last_y1 > host::fb_h || host::last_y0 >= host::last_y1) ++g_frame_bad;
+        if (host::present_calls - pc > 1 || host::last_y0 < 0 || host::last_y1 > host::fb_h || host::last_y0 >= host::last_y1 || host::last_x0 < 0 ||
+            host::last_x1 > host::fb_w || host::last_x0 >= host::last_x1)
+            ++g_frame_bad;
     }
     int sc = manager_screen();
     if (sc < SCR_LOADING || sc > SCR_CLOSING) ++g_frame_bad;
@@ -1346,6 +1348,17 @@ static void test_scaling_and_letterbox()
         for (int i = 0; i < 40; ++i) frame_checked();
         wait_ms(4000);
         CHECK_EQ(manager_screen(), SCR_LOCK);
+        /* a small change presents a small rectangle inside the scaled viewport box, never the letterbox */
+        for (int i = 0; i < 4; ++i) frame_checked();
+        {
+            unsigned pcs = host::present_calls;
+            comp_invalidate(rect_make(200, 300, 40, 40));
+            gui_frame();
+            CHECK_EQ(host::present_calls - pcs, 1u);
+            CHECK(host::last_x0 >= x0 - 2 && host::last_x1 <= x1 + 2);
+            CHECK(host::last_y0 >= y0 - 2 && host::last_y1 <= y1 + 2);
+            CHECK(host::last_x1 - host::last_x0 <= (x1 - x0) / 2);
+        }
         /* pointer: the centre of the physical screen is the centre of the viewport */
         int cx, cy;
         comp_phys_to_view(pw / 2, ph / 2, &cx, &cy);
@@ -1397,11 +1410,13 @@ static void test_compositor_present()
     /* forcing a full repaint pushes the whole viewport (and the letterbox) once */
     unsigned pc = host::present_calls;
     unsigned long long rows0 = host::present_rows;
+    unsigned long long px0 = host::present_px;
     comp_force_full();
     gui_frame();
     CHECK(host::present_calls - pc <= 1);
     full = host::present_rows - rows0;
     CHECK(full >= 700 && full <= 768);
+    CHECK_EQ(host::present_px - px0, (unsigned long long)host::fb_w * (unsigned long long)host::fb_h);    /* the whole frame buffer, letterbox included */
     /* an idle lock screen: no per-frame full flush (only the odd battery / clock change) */
     rows0 = host::present_rows;
     for (int i = 0; i < 60; ++i) frame_checked();               /* ~1 s */
@@ -1416,6 +1431,33 @@ static void test_compositor_present()
     CHECK(comp_dirty() == 0);
     CHECK(host::present_calls - pc <= 1);
     CHECK(host::last_y1 - host::last_y0 <= 400);
+    CHECK(host::last_x1 - host::last_x0 <= GUI_VIEW_W);                               /* never wider than the viewport: the letterbox is not resent */
+    CHECK(host::last_x0 >= (host::fb_w - GUI_VIEW_W) / 2 && host::last_x1 <= (host::fb_w + GUI_VIEW_W) / 2);
+    /* one small rectangle presents exactly that rectangle (columns and rows), nothing more */
+    {
+        const int ox = (host::fb_w - GUI_VIEW_W) / 2, oy = (host::fb_h - GUI_VIEW_H) / 2;
+        for (int i = 0; i < 4; ++i) frame_checked();
+        pc = host::present_calls;
+        unsigned long long pxa = host::present_px;
+        comp_invalidate(rect_make(100, 300, 30, 20));
+        gui_frame();
+        CHECK_EQ(host::present_calls - pc, 1u);
+        CHECK_EQ(host::last_x0, ox + 100);
+        CHECK_EQ(host::last_x1, ox + 130);
+        CHECK_EQ(host::last_y0, oy + 300);
+        CHECK_EQ(host::last_y1, oy + 320);
+        CHECK_EQ(host::present_px - pxa, 600ULL);
+        /* two separate rectangles: one present with their bounding box */
+        pc = host::present_calls;
+        comp_invalidate(rect_make(10, 20, 8, 8));
+        comp_invalidate(rect_make(300, 500, 40, 10));
+        gui_frame();
+        CHECK_EQ(host::present_calls - pc, 1u);
+        CHECK_EQ(host::last_x0, ox + 10);
+        CHECK_EQ(host::last_x1, ox + 340);
+        CHECK_EQ(host::last_y0, oy + 20);
+        CHECK_EQ(host::last_y1, oy + 510);
+    }
     /* invalidating something outside the viewport / empty / inverted does nothing bad */
     comp_invalidate(rect_make(-500, -500, 100, 100));
     comp_invalidate(rect_make(5000, 5000, 100, 100));

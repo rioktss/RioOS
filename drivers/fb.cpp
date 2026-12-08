@@ -318,6 +318,23 @@ void fb_present_rows(int y0, int y1)
 #endif
 }
 
+void fb_present_area(int x0, int y0, int x1, int y1)
+{
+#ifndef HOST_TEST
+    if (!fb_ready || !fb_display_ready || fb_base == 0) return;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > fb_w) x1 = fb_w;
+    if (y1 > fb_h) y1 = fb_h;
+    if (x1 <= x0 || y1 <= y0) return;
+    for (int y = y0; y < y1; ++y)
+        cache_clean(fb_base + (uint64_t)y * (uint64_t)fb_w + (uint64_t)x0, (uint64_t)(x1 - x0) * sizeof(uint32_t));
+    if (fb_backend == 2) virtio_gpu_flush_area(x0, y0, x1, y1);
+#else
+    (void)x0; (void)y0; (void)x1; (void)y1;
+#endif
+}
+
 void fb_present()
 {
     fb_present_rows(0, fb_h);

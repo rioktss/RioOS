@@ -2525,13 +2525,16 @@ static void command_fbinfo()
         uint32_t hw = 0, hh = 0; int en = 0;
         virtio_gpu_display(&hw, &hh, &en);
         uart_puts(" (host scanout "); print_u64(hw); uart_putc('x'); print_u64(hh);
-        uart_puts(en ? ", enabled" : ", disabled"); uart_puts(", flushes "); print_u64(virtio_gpu_flush_count()); uart_putc(')');
+        uart_puts(en ? ", enabled" : ", disabled"); uart_puts(", sent "); print_u64(virtio_gpu_flush_pixels() / 1000ULL);
+        uart_puts(" Kpixels, flushes "); print_u64(virtio_gpu_flush_count()); uart_putc(')');
     }
     uart_puts("\r\nSurface : ");
     uart_puts(fb_is_ready() ? "initialized\r\n" : "not initialized\r\n");
     uart_puts("Geometry: "); print_u64((uint64_t)fb_get_width());
     uart_putc('x'); print_u64((uint64_t)fb_get_height());
-    uart_puts(" pixels, 32 bpp\r\nTerminal: ");
+    uart_puts(" pixels, 32 bpp");
+    if (fb_is_ready()) { uart_puts(", memory 0x"); print_hex_min((uint64_t)fb_buffer()); }
+    uart_puts("\r\nTerminal: ");
     if (console_active())
     {
         print_u64((uint64_t)console_columns()); uart_putc('x'); print_u64((uint64_t)console_rows());

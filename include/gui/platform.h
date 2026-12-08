@@ -56,8 +56,9 @@ int plat_assets(const void** blob, unsigned long* size);
 
 /* the physical frame buffer: XRGB8888, `stride` in pixels; false when there is no display */
 int plat_fb(uint32_t** px, int* w, int* h, int* stride);
-/* make physical rows [y0, y1) visible (cache maintenance + device flush) */
-void plat_present(int y0, int y1);
+/* make the physical rectangle [x0, x1) x [y0, y1) visible (cache maintenance + device flush); the display device and the host window only
+   have to copy and paint that part, so it should be as tight as the changed pixels allow */
+void plat_present(int x0, int y0, int x1, int y1);
 
 /* ---- the RioOS shell terminal (console cells), used by the Terminal app ---- */
 struct PlatTermInfo

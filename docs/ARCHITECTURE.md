@@ -374,7 +374,7 @@ only while the command does.
 
 The QEMU window can show either the text console or a **native phone-style GUI** that is part of the kernel (`gui/`, freestanding C++17,
 own software renderer, no third-party code). Both draw into the one frame buffer that `drivers/fb.cpp` already owns
-(`ramfb` or virtio-gpu 2D, flushed with `fb_present_rows()`); no second GPU path exists. `kernel/display_mode.cpp` owns the **display mode**
+(`ramfb` or virtio-gpu 2D, flushed with `fb_present_area()` - the changed rectangle - since 1.18.1; `fb_present_rows()` for the text console); no second GPU path exists. `kernel/display_mode.cpp` owns the **display mode**
 (`serial`, `terminal`, `gui`) and guarantees that only one of console and GUI draws: entering the GUI detaches the console (it keeps
 its text model for the Terminal app), leaving repaints it. `drivers/input.cpp` is the single reader of virtio-input and USB events and routes
 them to the shell key queue or to the GUI (`input_set_sink`); the mode hotkeys (Ctrl+Alt+F1/F2) are handled there. The GUI is driven
@@ -412,6 +412,13 @@ free it before returning; the listing is capped at 400 entries and folders are r
 **Pump hook.** `include/idle_hook.h` is a one-function-pointer indirection (`pump_hook_set`, `pump_hook_run`) installed by `display_boot()` with `display_idle`. Console output (every 256 characters), `net_poll_once()` and the `sleep` command call `pump_hook_run()`, so the GUI is drawn while a long command is running although it is still the same thread. `display_idle()` refuses to run in an interrupt (`interrupt_in_irq()`), during a mode switch or re-entered, and is rate limited to one frame per 8 ms. Host tests never install a hook. Ctrl+C reaches a running command from three sources through one filter: `uart_poll_job_keys` -> `keyboard_poll_job_keys` -> `input_key_filter`.
 
 **Render caches.** A shadow (`ShadowSprite`) or home icon (`IconSprite`) that was drawn with the same arguments in the previous frame is kept as a premultiplied sprite and blitted; see [GUI.md](./GUI.md), *Render caches*.
+
+## Rectangle flush (v1.18.1)
+
+`plat_present(x0, y0, x1, y1)` (`include/gui/platform.h`) receives the bounding rectangle of everything the compositor copied into the frame buffer in this frame (one call per frame; a mode switch or `comp_force_full()` presents the whole frame buffer).
+The kernel platform forwards it to `fb_present_area()`, which cleans the data cache for those rows / columns only and, with virtio-gpu, calls `virtio_gpu_flush_area()`: one `TRANSFER_TO_HOST_2D` with `r = {x, y, w, h}` and `offset = (y * width + x) * 4`
+(the host walks the rows with the resource stride) and one `RESOURCE_FLUSH` of the same rectangle. A request that arrives while a flush runs (IRQ or another CPU) is merged into the bounding box and sent by the running one. The host window therefore copies, scales and paints
+only the changed part: the 512-wide viewport in the 1024-wide frame buffer used to cost twice the pixels because whole rows were sent. `virtio_gpu_flush_pixels()` counts the pixels sent (`fbinfo`).
 
 ## Touch screen (v1.18.0)
 

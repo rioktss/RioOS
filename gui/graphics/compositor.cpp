@@ -26,7 +26,7 @@
 
 /*
  * Compositor. The scene (gui/internal.h, Scene) is painted bottom to top into a 512 x 768 back buffer, one dirty rectangle at a
- * time, and only the changed rows are copied into the frame buffer, which gets one plat_present() call per frame for the rows it
+ * time, and only the changed rows are copied into the frame buffer, which gets one plat_present() call per frame for the rectangle it
  * touched. Nothing is repainted when nothing changed.
  *
  * Layers: wallpaper, home (status bar, icons, dock; bloom / absorb through the scratch layer, blurred snapshots while an app
@@ -235,8 +235,8 @@ inline uint32_t dim_px(uint32_t p, uint32_t d)
     return 0xFF000000u | rb | g;
 }
 
-/* copy the viewport rectangle r of the back buffer into the frame buffer; returns the physical row range */
-void copy_to_fb(const Rect& r, int* py0, int* py1)
+/* copy the viewport rectangle r of the back buffer into the frame buffer; returns the physical rectangle that changed */
+void copy_to_fb(const Rect& r, int* px0, int* py0, int* px1, int* py1)
 {
     const uint32_t dim = (uint32_t)g_dim256;
     if (g_scale == Q16_ONE)
@@ -251,6 +251,8 @@ void copy_to_fb(const Rect& r, int* py0, int* py1)
             else
                 for (int x = 0; x < r.w; ++x) t[x] = dim_px(s[x], dim);
         }
+        *px0 = g_ox + r.x;
+        *px1 = g_ox + r.x + r.w;
         *py0 = y0;
         *py1 = y1;
         return;
@@ -273,6 +275,8 @@ void copy_to_fb(const Rect& r, int* py0, int* py1)
             t[x] = dim >= 256 ? (s[sx] | 0xFF000000u) : dim_px(s[sx], dim);
         }
     }
+    *px0 = g_ox + x0;
+    *px1 = g_ox + x1;
     *py0 = g_oy + y0;
     *py1 = g_oy + y1;
 }
@@ -587,7 +591,7 @@ void comp_frame()
     g_recopy = 0;
     if (!g_ndirty && !g_full_pending && !recopy) return;
     g_tmp_valid = 0;
-    int ymin = 1 << 30, ymax = -1;
+    int ymin = 1 << 30, ymax = -1, xmin = 1 << 30, xmax = -1;
     Rect todo[8];
     int n = g_ndirty;
     for (int i = 0; i < n; ++i) todo[i] = g_dirty[i];
@@ -595,10 +599,12 @@ void comp_frame()
     for (int i = 0; i < n; ++i)
     {
         compose(todo[i]);
-        int y0 = 0, y1 = 0;
+        int x0 = 0, x1 = 0, y0 = 0, y1 = 0;
         if (!recopy)
         {
-            copy_to_fb(todo[i], &y0, &y1);
+            copy_to_fb(todo[i], &x0, &y0, &x1, &y1);
+            xmin = mini(xmin, x0);
+            xmax = maxi(xmax, x1);
             ymin = mini(ymin, y0);
             ymax = maxi(ymax, y1);
         }
@@ -607,8 +613,10 @@ void comp_frame()
     }
     if (recopy)
     {
-        int y0, y1;
-        copy_to_fb(VIEW_RECT, &y0, &y1);                 /* the new dimming for the whole picture; composed rectangles are inside it */
+        int x0, x1, y0, y1;
+        copy_to_fb(VIEW_RECT, &x0, &y0, &x1, &y1);       /* the new dimming for the whole picture; composed rectangles are inside it */
+        xmin = mini(xmin, x0);
+        xmax = maxi(xmax, x1);
         ymin = mini(ymin, y0);
         ymax = maxi(ymax, y1);
         g_last = VIEW_RECT;
@@ -616,10 +624,10 @@ void comp_frame()
     if (g_full_pending)
     {
         g_full_pending = 0;
-        plat_present(0, g_fbh);
+        plat_present(0, 0, g_fbw, g_fbh);
     }
-    else if (ymax > ymin)
-        plat_present(ymin, ymax);
+    else if (ymax > ymin && xmax > xmin)
+        plat_present(xmin, ymin, xmax, ymax);
     ++g_presents;
 }
 

@@ -91,11 +91,23 @@ if ($env:RIOOS_SOUND -and $env:RIOOS_SOUND -ne "0") {
     $Extra += @("-device", "virtio-sound-device,audiodev=snd0")
 }
 if ($env:RIOOS_9P) { throw "RIOOS_9P: virtio-9p (virtfs) is not available in QEMU for Windows." }
-# Touch screen: an SDL / GTK window hands finger events only to a multi-touch device (QEMU 8.1+ has virtio-multitouch); RIOOS_TOUCH=0 leaves it out.
-if ($env:RIOOS_TOUCH -ne "0") {
+# Touch screen: RIOOS_TOUCH_MODE = auto | pointer | native | off (RIOOS_TOUCH=0 is the older spelling of "off").
+#   native  raw multi-touch through virtio-multitouch (QEMU 8.1+): the first finger becomes the pointer.
+#   auto / pointer / off  no touch device: an SDL / GTK window on Windows already turns a finger into the mouse. (QEMU's GTK window accepts
+#           the touch ids 0-9 only and many hosts hand out ever growing ids, so raw touch is opt-in.)
+$TouchMode = if ($env:RIOOS_TOUCH_MODE) { $env:RIOOS_TOUCH_MODE } else { "auto" }
+if ($env:RIOOS_TOUCH -eq "0") { $TouchMode = "off" }
+if (@("auto", "pointer", "native", "off") -notcontains $TouchMode) { throw "RIOOS_TOUCH_MODE must be auto, pointer, native or off." }
+if ($TouchMode -eq "native") {
     if ($DeviceHelp.Contains("virtio-multitouch-device")) { $Extra += @("-device", "virtio-multitouch-device") }
     else { Write-Host "NOTE: this QEMU build has no virtio-multitouch-device (needs QEMU 8.1 or newer): touch events will not reach RioOS; the mouse still works." }
 }
+
+# Display options. RIOOS_ZOOM=off (GTK): show the picture at its own size, no scaling on the CPU. RIOOS_GL=1 (GTK / SDL): draw with OpenGL, the GPU
+# scales and shows the picture (needs a QEMU built with OpenGL; otherwise QEMU stops with an error: start again without RIOOS_GL).
+$DisplayArg = $Display
+if ($Display -eq "gtk" -and $env:RIOOS_ZOOM -eq "off") { $DisplayArg += ",zoom-to-fit=off" }
+if (($Display -eq "gtk" -or $Display -eq "sdl") -and $env:RIOOS_GL -and $env:RIOOS_GL -ne "0") { $DisplayArg += ",gl=on" }
 
 Write-Host "RioOS GUI window: QEMU ($Display). Ctrl+Alt+F1 = text terminal, Ctrl+Alt+F2 = GUI; the shell also works in this console."
 
@@ -109,7 +121,7 @@ $TzMin = if ($env:RIOOS_TZ) { $env:RIOOS_TZ } else { [int][System.TimeZoneInfo]:
     -global "virtio-mmio.force-legacy=false" `
     -cpu $Cpu `
     -m $Mem `
-    -display $Display `
+    -display $DisplayArg `
     -serial stdio `
     -monitor none `
     -kernel $Kernel `

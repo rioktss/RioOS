@@ -74,8 +74,10 @@ static uint32_t res_w = 0, res_h = 0;
 static uint32_t disp_w = 0, disp_h = 0;
 static int disp_enabled = 0;
 static uint32_t flushes = 0;
+static uint64_t flush_px = 0;
 static int busy = 0;
-static int pend0 = 0x7FFFFFFF, pend1 = 0;
+static int pend0 = 0x7FFFFFFF, pend1 = 0;      /* rows of a flush that was asked for while another one was running */
+static int pendx0 = 0x7FFFFFFF, pendx1 = 0;    /* ... and its columns */
 
 static void zero(void* p, uint32_t n) { for (uint32_t i = 0; i < n; ++i) ((volatile uint8_t*)p)[i] = 0; }
 
@@ -110,20 +112,23 @@ static int simple_cmd(const void* c, uint32_t clen)
     return send(c, clen, &resp, sizeof(resp), GPU_RESP_OK_NODATA);
 }
 
-static int do_flush(int y0, int y1)
+/* transfer + flush of the rectangle [x0, x1) x [y0, y1) (already clipped to the resource). The transfer's `offset` is the byte offset of
+   the rectangle's first pixel inside the backing memory; the host walks its rows with the resource stride. */
+static int do_flush(int x0, int y0, int x1, int y1)
 {
     if (!ready) return 0;
-    uint32_t rows = (uint32_t)(y1 - y0);
+    uint32_t cols = (uint32_t)(x1 - x0), rows = (uint32_t)(y1 - y0);
     hdr_init(&cmd.hdr, GPU_CMD_TRANSFER_TO_HOST_2D);
-    cmd.transfer.r.x = 0; cmd.transfer.r.y = (uint32_t)y0; cmd.transfer.r.w = res_w; cmd.transfer.r.h = rows;
-    cmd.transfer.offset = (uint64_t)y0 * (uint64_t)res_w * 4ULL;
+    cmd.transfer.r.x = (uint32_t)x0; cmd.transfer.r.y = (uint32_t)y0; cmd.transfer.r.w = cols; cmd.transfer.r.h = rows;
+    cmd.transfer.offset = ((uint64_t)y0 * (uint64_t)res_w + (uint64_t)x0) * 4ULL;
     cmd.transfer.resource_id = GPU_RESOURCE_ID; cmd.transfer.pad = 0;
     if (!simple_cmd(&cmd, sizeof(GpuTransfer))) { ready = 0; return 0; }
     hdr_init(&cmd.hdr, GPU_CMD_RESOURCE_FLUSH);
-    cmd.flush.r.x = 0; cmd.flush.r.y = (uint32_t)y0; cmd.flush.r.w = res_w; cmd.flush.r.h = rows;
+    cmd.flush.r.x = (uint32_t)x0; cmd.flush.r.y = (uint32_t)y0; cmd.flush.r.w = cols; cmd.flush.r.h = rows;
     cmd.flush.resource_id = GPU_RESOURCE_ID; cmd.flush.pad = 0;
     if (!simple_cmd(&cmd, sizeof(GpuFlush))) { ready = 0; return 0; }
     ++flushes;
+    flush_px += (uint64_t)cols * (uint64_t)rows;
     return 1;
 }
 
@@ -167,12 +172,13 @@ int virtio_gpu_init(void* pixels, uint32_t width, uint32_t height)
     if (!simple_cmd(&cmd, sizeof(GpuScanout))) { virtio_dev_reset(&dev); return 0; }
 
     ready = 1;
-    if (!do_flush(0, (int)height)) { virtio_dev_reset(&dev); ready = 0; return 0; }
+    if (!do_flush(0, 0, (int)width, (int)height)) { virtio_dev_reset(&dev); ready = 0; return 0; }
     return 1;
 }
 
 int virtio_gpu_ready() { return ready; }
 uint32_t virtio_gpu_flush_count() { return flushes; }
+uint64_t virtio_gpu_flush_pixels() { return flush_px; }
 
 void virtio_gpu_display(uint32_t* width, uint32_t* height, int* enabled)
 {
@@ -181,25 +187,35 @@ void virtio_gpu_display(uint32_t* width, uint32_t* height, int* enabled)
     if (enabled) *enabled = disp_enabled;
 }
 
-void virtio_gpu_flush_rows(int y0, int y1)
+void virtio_gpu_flush_area(int x0, int y0, int x1, int y1)
 {
     if (!ready) return;
+    if (x0 < 0) x0 = 0;
     if (y0 < 0) y0 = 0;
+    if (x1 > (int)res_w) x1 = (int)res_w;
     if (y1 > (int)res_h) y1 = (int)res_h;
-    if (y1 <= y0) return;
+    if (x1 <= x0 || y1 <= y0) return;
     if (__atomic_exchange_n(&busy, 1, __ATOMIC_ACQUIRE))
     {
-        /* a flush is already running (nested from an IRQ or another CPU): the owner picks this range up */
+        /* a flush is already running (nested from an IRQ or another CPU): the owner picks this rectangle up (as the bounding box of all asked for) */
+        if (x0 < pendx0) pendx0 = x0;
+        if (x1 > pendx1) pendx1 = x1;
         if (y0 < pend0) pend0 = y0;
         if (y1 > pend1) pend1 = y1;
         return;
     }
-    (void)do_flush(y0, y1);
-    while (pend1 > pend0 && ready)
+    (void)do_flush(x0, y0, x1, y1);
+    while (pend1 > pend0 && pendx1 > pendx0 && ready)
     {
-        int a = pend0, b = pend1;
+        int ax = pendx0, bx = pendx1, a = pend0, b = pend1;
+        pendx0 = 0x7FFFFFFF; pendx1 = 0;
         pend0 = 0x7FFFFFFF; pend1 = 0;
-        (void)do_flush(a, b);
+        (void)do_flush(ax, a, bx, b);
     }
     __atomic_store_n(&busy, 0, __ATOMIC_RELEASE);
+}
+
+void virtio_gpu_flush_rows(int y0, int y1)
+{
+    virtio_gpu_flush_area(0, y0, (int)res_w, y1);
 }

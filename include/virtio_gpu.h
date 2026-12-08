@@ -33,6 +33,10 @@ int virtio_gpu_init(void* pixels, uint32_t width, uint32_t height);   /* 1 = sca
 int virtio_gpu_ready();
 /* Copy pixel rows [y0, y1) to the host and flush them to the display. */
 void virtio_gpu_flush_rows(int y0, int y1);
+/* The same for the rectangle [x0, x1) x [y0, y1) only (the host copies, scales and paints just that part). */
+void virtio_gpu_flush_area(int x0, int y0, int x1, int y1);
+/* Pixels sent to the host so far (every transferred rectangle counts), for diagnostics and tests. */
+uint64_t virtio_gpu_flush_pixels();
 /* Display geometry the host reported for scanout 0 (0 when unknown). */
 void virtio_gpu_display(uint32_t* width, uint32_t* height, int* enabled);
 uint32_t virtio_gpu_flush_count();

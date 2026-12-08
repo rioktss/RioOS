@@ -44,8 +44,9 @@ static uint32_t* fb_mem;
 static unsigned char* blob;
 static unsigned long blob_size;
 unsigned present_calls;
-int last_y0, last_y1;
+int last_x0, last_x1, last_y0, last_y1;
 unsigned long long present_rows;
+unsigned long long present_px;
 int fail_alloc_after = -1;            /* make plat_alloc fail after that many calls (-1: never) */
 int alloc_calls;
 long live_allocs;
@@ -115,6 +116,7 @@ void reset()
     now_ms = 1000;
     present_calls = 0;
     present_rows = 0;
+    present_px = 0;
     fail_alloc_after = -1;
     alloc_calls = 0;
     peak_bytes = live_bytes;
@@ -216,12 +218,15 @@ int plat_fb(uint32_t** px, int* w, int* h, int* stride)
     return 1;
 }
 
-void plat_present(int y0, int y1)
+void plat_present(int x0, int y0, int x1, int y1)
 {
     ++host::present_calls;
+    host::last_x0 = x0;
+    host::last_x1 = x1;
     host::last_y0 = y0;
     host::last_y1 = y1;
     host::present_rows += (unsigned long long)(y1 - y0);
+    host::present_px += (unsigned long long)(y1 - y0) * (unsigned long long)(x1 - x0);
 }
 
 int plat_term_info(PlatTermInfo* info)
@@ -263,7 +268,7 @@ void plat_term_resize(int cols, int rows)
 void plat_sysinfo(PlatSysInfo* info)
 {
     memset(info, 0, sizeof(*info));
-    strcpy(info->kernel, "MyKernel 1.18.0 aarch64");
+    strcpy(info->kernel, "MyKernel 1.18.1 aarch64");
     strcpy(info->cpu, "cortex-a72");
     strcpy(info->gpu, "virtio-gpu 1024x768");
     strcpy(info->net, "virtio-net");

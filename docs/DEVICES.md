@@ -12,7 +12,9 @@ defaults are unchanged:
 | `RIOOS_GPU=virtio` | virtio-gpu instead of ramfb (terminal scripts; `run-gui` uses virtio-gpu by default, `RIOOS_GPU=ramfb` selects the fallback) |
 | `RIOOS_MODE=serial\|terminal\|gui` | initial display mode of `run-gui` (default `gui`), passed to the guest as fw_cfg `opt/rioos/display`; `run.sh` / `run-terminal.sh` pass nothing and the guest defaults to the text terminal (serial when there is no display) |
 | `RIOOS_TZ=<minutes>` | `run-gui`: time zone of the GUI clock in minutes east of UTC (default: the host's, e.g. `420`), fw_cfg `opt/rioos/tz`; in the guest use `tz +07:00` |
-| `RIOOS_TOUCH=0` | leave out `virtio-multitouch-device` (a touch screen device is added by the GUI / terminal window scripts by default when QEMU has it, QEMU 8.1+) |
+| `RIOOS_TOUCH_MODE=auto\|pointer\|native\|off` | touch screen of the GUI / terminal window scripts (1.18.1): `auto` (default) = `pointer` for GTK on X11 (finger = mouse, `GDK_CORE_DEVICE_EVENTS=1`, no device), `native` for GTK on Wayland (`virtio-multitouch-device`, QEMU 8.1+), `off` for SDL / Cocoa / Windows; `RIOOS_TOUCH=0` = `off` |
+| `RIOOS_ZOOM=off` | GTK window: show the guest picture at its own size (no scaling on the host CPU) |
+| `RIOOS_GL=1` | GTK / SDL window: draw with OpenGL so that the host GPU scales and shows the picture (experimental; needs a QEMU with OpenGL) |
 | `RIOOS_USB=1` | `qemu-xhci` + `usb-kbd` + `usb-tablet` |
 | `RIOOS_SOUND=<driver>` | `virtio-sound` with a host audio driver (`pa`, `alsa`, `coreaudio`, `dsound`, `sdl`, `wav`); `1` = platform default; `wav` writes `$RIOOS_WAV` (default `rioos-audio.wav`) |
 | `RIOOS_9P=<dir>[,<dir2>]` | host folders as virtio-9p shares `share0`, `share1` (not on Windows: QEMU there has no virtfs) |
@@ -69,10 +71,13 @@ a file changed twice within the same nanosecond-timestamp tick with identical si
 `python3 tests/qemu_devices.py [qemu] [usb gpu sound 9p]` (also run by `tests/qemu_regression.py`; a session is skipped with a `SKIP` line when the QEMU build lacks the device — virtio-9p needs virtfs, virtio-sound needs the `wav` audio backend).
 `tests/fs9p_host_test.cpp` (run by `linux/build.sh`) exercises the 9p mirror against an in-memory 9P server, also under ASan/UBSan.
 
-## virtio-multitouch (1.18.0)
+## virtio-multitouch (1.18.0; `RIOOS_TOUCH_MODE` in 1.18.1)
 
-A QEMU window whose toolkit sends *touch events* (GTK: Termux:X11 in *Direct touch* mode, a Wayland / X11 desktop with a touch screen) gives the fingers to a multi-touch device and to nothing else, so
-`virtio-tablet-device` (the mouse) never sees them. The `run-gui` and `run-terminal` scripts add `-device virtio-multitouch-device` (QEMU 8.1+; `RIOOS_TOUCH=0` leaves it out; they print a note when QEMU is older).
+A QEMU window whose toolkit sends *touch events* (GTK on Wayland, a touch laptop; GTK on X11 such as Termux:X11 in *Direct touch* mode) gives the fingers to a multi-touch device and to nothing else, so
+`virtio-tablet-device` (the mouse) never sees them. With `RIOOS_TOUCH_MODE=native` the `run-gui` and `run-terminal` scripts add `-device virtio-multitouch-device` (QEMU 8.1+; they print a note when QEMU is older).
+**The default is `auto`: on X11 it is `pointer`** (no touch device; the script sets `GDK_CORE_DEVICE_EVENTS=1` so that the finger is an ordinary pointer), because QEMU's GTK window takes the X11 touch id as the slot number, accepts 0-9 only, and X11 hands out
+ever growing ids (Termux:X11: 89, 101, ...): with a multi-touch device on X11 every touch after the first ten is rejected (`Unexpected touch slot number`). `RIOOS_TOUCH_MODE=off` (or `RIOOS_TOUCH=0`) adds nothing at all.
+Details and the Termux:X11 setting: [BUILD_AND_RUN.md](./BUILD_AND_RUN.md), *Touch screen*.
 
 * The driver (`drivers/virtio_input.cpp`) recognises a touch screen by its `EV_ABS` configuration (`ABS_MT_POSITION_X/Y` with a range), not by its name, tracks up to 10 slots (`ABS_MT_SLOT`, `ABS_MT_TRACKING_ID`) and turns **the first
   contact into the pointer** (press, move, release); the other fingers are tracked but do not move it. `include/touch_mt.h` holds this state machine (header only, run by `tests/touch_host_test.cpp` as well).

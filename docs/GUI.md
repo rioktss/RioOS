@@ -1,4 +1,4 @@
-# Native GUI (v1.18.0)
+# Native GUI (v1.18.1)
 
 RioOS can show a **phone-style desktop** (loading screen, lock screen, home screen, Phone, Messages, Clock, Settings, a
 Terminal app and a **Files app** for the kernel's file system, with an **on-screen keyboard** so everything works by touch or
@@ -47,7 +47,7 @@ device stays on the serial shell and `display gui` answers that no display exist
 | Heap (`kmalloc`/`kcalloc`/`kfree`) | first fit, zero fill | yes | GUI allocates only through `plat_alloc` (bounded: ~7.6 MB, see section 6) | - | low: failures are handled (host test injects them) |
 | Timer / GIC | 100 Hz tick, `timer_millis()` | yes | frame pacing is clock based (tweens use the 100 Hz clock) | - | none |
 | Scheduler, processes, syscalls, VFS, FS, net | BKL, up to 8 CPUs | not touched | - | - | none: the GUI never takes a lock the shell does not take |
-| Frame buffer (`drivers/fb.cpp`) | ramfb or virtio-gpu, 1024x768 XRGB, `fb_present_rows()` flushes only dirty rows | **yes: the one and only GPU path** | - | - | low |
+| Frame buffer (`drivers/fb.cpp`) | ramfb or virtio-gpu, 1024x768 XRGB, `fb_present_area()` flushes only the dirty rectangle (1.18.1; `fb_present_rows()` for the text console) | **yes: the one and only GPU path** | - | - | low |
 | virtio-gpu (`drivers/virtio_gpu.cpp`) | 2D scanout, transfer-to-host + flush of a rectangle | yes (no second GPU driver was written) | - | - | low: polled, 500 ms timeout per command |
 | Text console (`drivers/console.cpp`) | drew straight on the frame buffer | partly | `console_attach_display/detach_display/start_headless/resize/generation/cell` so the GUI can own the screen and the Terminal app can read the cell model | - | medium: output must still be parsed while detached |
 | Input (`virtio_input.cpp`, `usb.cpp`, `keyboard.cpp`) | each consumer polled devices on its own | key translation, HID parsing | all device polling now goes through **one dispatcher** (`drivers/input.cpp`) | dispatcher, sink API, hotkeys | medium: two readers would steal events |
@@ -60,7 +60,7 @@ device stays on the serial shell and `display gui` answers that no display exist
 ### Subsystem map
 
 ```
- QEMU window  <-- virtio-gpu 2D (or ramfb) <-- fb_present_rows(y0,y1)          drivers/fb.cpp, virtio_gpu.cpp
+ QEMU window  <-- virtio-gpu 2D (or ramfb) <-- fb_present_area(x0,y0,x1,y1)     drivers/fb.cpp, virtio_gpu.cpp
                                                    ^
         text console (terminal mode)  ------------+   draws only while attached           drivers/console.cpp
         GUI compositor (gui mode)     ------------+   draws only while the GUI is active   gui/graphics/compositor.cpp
@@ -105,9 +105,10 @@ Kernel side: `drivers/input.cpp` (dispatcher), `drivers/fwcfg.cpp`, `kernel/disp
   (the kernel is built with `-mgeneral-regs-only`); sine, arctangent, square root, cubic Bezier and Gaussian CDF are integer code.
 * **Scene -> compositor.** Screens and apps describe what they show in a `Scene` (positions, opacity, scale, blur). The compositor
   renders it into a back buffer, **diffs it with the previous frame**, keeps a small list of dirty rectangles and copies only those
-  rows to the frame buffer, then calls `fb_present_rows()` **once per frame** for the rows that changed. An idle screen presents
+  rows to the frame buffer, then calls `plat_present(x0, y0, x1, y1)` (-> `fb_present_area()`) **once per frame** for the bounding rectangle of what changed
+  (columns and rows; before 1.18.1 whole rows, i.e. up to twice the pixels because the 512-wide viewport sits in a 1024-wide frame buffer). An idle screen presents
   nothing; a full flush happens only after a mode switch or `comp_force_full()`. Cache maintenance stays in the fb driver.
-* **No blocking per frame:** the only device call is the existing polled virtio-gpu flush of the dirty rows.
+* **No blocking per frame:** the only device call is the existing polled virtio-gpu flush of the dirty rectangle (`virtio_gpu_flush_area()`: transfer-to-host of that rectangle, then resource flush of it).
 * **Animations** are `Tween`s evaluated against the 100 Hz clock (`plat_millis()`), with the easing curves of the prototype (iOS-like
   curve, css `ease`/`ease-out`, spring). A slow frame skips ahead instead of slowing the animation. `gui_frame()` returns 1 while
   anything is animating; when it returns 0 the screen is static and a frame costs only the event and clock checks.
@@ -123,12 +124,14 @@ serial input always reaches the shell. Switching mode flushes the shell key queu
 The GUI maps the pointer (physical -> viewport -> css), turns raw events into gestures (tap, drag, flick velocity, edge swipes), and decides who owns a drag (lock screen, control centre, app, scroller, home pill) so that one gesture never triggers
 two things.
 
-### Touch screen (1.18.0)
+### Touch screen (1.18.0, input mode in 1.18.1)
 
-A window of QEMU that is touched (Termux:X11 in *Direct touch* mode, a Wayland / X11 desktop with a touch screen, a touch laptop) hands the fingers to a
-**multi-touch** input device and to nothing else; the tablet that carries the mouse never sees them, which is why a phone screen did nothing before 1.18.0.
-The run scripts therefore add `-device virtio-multitouch-device` (QEMU 8.1 or newer; `RIOOS_TOUCH=0` leaves it out) and the virtio-input driver
+A window of QEMU that is touched hands the fingers to a **multi-touch** input device and to nothing else; the tablet that carries the mouse never sees them, which is why a phone screen did nothing before 1.18.0.
+`RIOOS_TOUCH_MODE=native` (the default only for GTK on Wayland) therefore adds `-device virtio-multitouch-device` (QEMU 8.1 or newer) and the virtio-input driver
 recognises it **by what it reports** (the position range of `ABS_MT_POSITION_X/Y`), not by its name.
+**On X11 (Termux:X11, Linux desktops) the default is `pointer` since 1.18.1:** QEMU's GTK window uses the X11 touch id as the slot number and accepts 0-9 only, X11 hands out growing ids (89, 101, ...), so with `native` every touch after the first ten is rejected
+(`qemu: warning: Unexpected touch slot number: 89 >= 10`) and the flood of warnings can stall QEMU on a slow terminal. `pointer` sets `GDK_CORE_DEVICE_EVENTS=1` (GTK 3 then uses plain core pointer events and the X server's own touch-to-pointer emulation) and adds no touch device;
+the launch scripts also filter QEMU's stderr. See [BUILD_AND_RUN.md](./BUILD_AND_RUN.md), *Touch screen*.
 
 * **First finger = the pointer.** The state machine is `include/touch_mt.h` (header only, so the host test runs the very same code as the driver): slot and
   tracking id decide when a contact starts and ends, the first contact becomes press / move / release at 0..32767 like the tablet, further fingers are
@@ -293,7 +296,7 @@ version, bounds of every table, 32-bit checksum); a damaged blob is rejected wit
 * **Terminal:** the kernel shell inside the phone (an addition; the prototype has no terminal), as a fifth icon in the grid.
 * **Files:** (1.16.0) browse the kernel's VFS, open text / binary files, rename, delete (folders with their content), info, new folder / new file, storage card; sixth icon in the grid.
 * **On-screen keyboard:** (1.16.0) letters / numbers / symbols, number pad and a terminal layout; Phone, Messages, Settings, Clock, Files and Terminal can be used completely by touch or mouse. Settings -> Keyboard layar switches it off.
-* Pointer, wheel and keyboard on virtio devices and USB; **a touch screen (1.18.0)**: the first finger is the pointer, so tap / drag / swipe / sliders / on-screen keyboard work with a finger in Termux:X11; switching modes any number of times; fallbacks: ramfb instead of virtio-gpu, and no display.
+* Pointer, wheel and keyboard on virtio devices and USB; **a touch screen (1.18.0)**: the first finger is the pointer, so tap / drag / swipe / sliders / on-screen keyboard work with a finger in Termux:X11 (1.18.1: as a pointer on X11); switching modes any number of times; fallbacks: ramfb instead of virtio-gpu, and no display.
 
 ## 4. Differences from the RioOS V3 prototype (honest list)
 
@@ -316,8 +319,8 @@ version, bounds of every table, 32-bit checksum); a damaged blob is rejected wit
   only store the choice; the brightness is a software dimming of the QEMU window, not a backlight. Alarms and the timer ring only **while GUI mode runs** (not in
   `terminal` or `serial` mode, and not while the machine is off); a sound needs a sound card (`RIOOS_SOUND=...`).
 * **Touch (1.18.0):** one finger only (the first contact is the pointer; a second finger is ignored, so no pinch, no two-finger scroll, no multi-touch gestures), no pressure / stylus / hover,
-  no long-press menu. It works in a QEMU window whose toolkit sends touch events (GTK; Termux:X11 must be in *Direct touch* mode, see BUILD_AND_RUN.md), needs QEMU 8.1+ (`virtio-multitouch-device`)
-  and was verified here only by feeding the same event frames through QMP: a real phone screen, Termux:X11 itself and the SDL backend (which sends mouse events, so it never needed this) were not tried on hardware.
+  no long-press menu. On X11 (Termux:X11) the finger is a plain pointer (`RIOOS_TOUCH_MODE=pointer`, 1.18.1; in Termux:X11 *Simulated touchscreen* is the safest input mode, see BUILD_AND_RUN.md); `native` (raw multi-touch, QEMU 8.1+ `virtio-multitouch-device`) is for Wayland and
+  was verified here only by feeding the event frames through QMP: a real phone screen and Termux:X11 itself were not tried on hardware (the 1.18.0 freeze was found that way: by a user on a phone), and the SDL backend sends mouse events, so it never needed this.
   A **Raspberry Pi touch screen** (DSI / USB HID touch panels on real hardware) is not supported yet: there is no driver for it (the USB HID code handles absolute pointers, not multi-touch reports).
 * The console model is not reflowed when the Terminal app resizes it; long lines are clipped in the app window.
 * 2D only: no 3D/virgl, no hardware cursor, no resolution change (fixed 1024x768 scanout), QEMU `virt` only; real hardware was not tested.
@@ -371,6 +374,12 @@ the `run-gui` / `run-terminal` scripts (`termux/`, `linux/`, `macos/`, `windows/
 buttons and the wheel that QEMU sends to the touch device, event queue 8 -> 64 buffers, the swapped `BTN_GEAR_UP` / `BTN_GEAR_DOWN` codes), `tests/qemu_gui_lib.py` (finger helpers, `RIOOS_TEST_TOUCH`),
 `linux/build.sh`, `include/version.h` (1.18.0). The GUI itself (`gui/`) is unchanged: it receives the same pointer events as from the mouse.
 
+1.18.1 fixes the freeze of the touch screen in Termux:X11 and cuts the cost of a frame on the host: the `run-gui` / `run-terminal` scripts (`termux/`, `linux/`, `macos/`, `windows/`) get `RIOOS_TOUCH_MODE`
+(`pointer` on X11, see above), `RIOOS_ZOOM`, `RIOOS_GL` and a stderr filter; the platform call `plat_present()` now takes a rectangle (`include/gui/platform.h`, `gui/core/platform_kernel.cpp`, `gui/graphics/compositor.cpp`),
+`fb_present_area()` (`drivers/fb.cpp`, `include/fb.h`) and `virtio_gpu_flush_area()` / `virtio_gpu_flush_pixels()` (`drivers/virtio_gpu.cpp`) send and flush only that rectangle, and `fbinfo` prints the frame buffer address and
+the pixels sent so far. New tests: `tests/run_scripts_test.sh` (launcher scripts against a fake QEMU, run by `linux/build.sh`), `tests/qemu_gui_flush.py`, rectangle checks in `tests/gui_host_test.cpp` (1:1 and scaled frame buffers),
+`tests/gui_host_platform.cpp` (`plat_present` with a rectangle), `include/version.h` (1.18.1).
+
 Changed (minimal edits, no file deleted): `drivers/console.cpp` + `include/console.h` (attach/detach/headless/resize/cell access),
 `drivers/virtio_input.cpp` + `drivers/usb.cpp` (hotkeys, Delete/Home/End codes, single reader), `drivers/keyboard.cpp` + `include/keyboard.h`
 (dispatcher, `keyboard_inject`), `kernel/kernel.cpp` (display init), `kernel/interrupt.cpp`, `process/thread.cpp`, `process/task.cpp`
@@ -395,13 +404,15 @@ links `gui_assets.o`, then runs the host tests below. The `termux`, `macos` and 
 | `tests/qemu_gui.py` (sessions `gui apps modes terminal fallback usb osk files`) | real QEMU boots with virtio-gpu: boot into GUI, lock/unlock, every app, clicking, typing, mode switching by hotkey and shell command, Terminal app against the real shell, ramfb fallback, no-display boot, USB keyboard + tablet; **`osk`** (15 checks, real shell): the keyboard slides up in the Terminal app, panel colour and key labels, a command typed by taps only runs in the shell, Backspace and Shift, the handle hides it; the Settings search field raises it and typing filters the list; Messages pans the input bar above it, the typed text shows and a message typed by taps is sent; GUI still running, stack peak below half, no dropped keys (Phone, Clock and the Settings switch are covered by the host tests); **`files`** (29 checks): browse `/`, folders, links, viewer (text and hex), sheet, info, rename by on-screen keyboard taps, new folder / new file, delete of file, link and folder with content, link target kept, `Izin ditolak` at `/`, reopen, no leaks, shell still healthy; screenshots are written as PNG and checked by pixel assertions |
 | `tests/touch_host_test.cpp` (ASan + UBSan, run by `linux/build.sh`) | 1.18.0: the multi-touch state machine of `include/touch_mt.h` with frames shaped like QEMU's GTK window sends them (tap, drag, re-tap, two and ten fingers, the first finger lifted first, out-of-range slots and values, a 4.8-million-event fuzz) |
 | `tests/qemu_gui_touch.py` (sessions `detect finger mixed`) | 1.18.0, real QEMU with `virtio-multitouch-device`, fingers fed through QMP the way the GTK window feeds them: boot message, swipe-to-unlock, tap, the second finger ignored, the first finger released while another is down, no stuck press, a finger dragging the brightness slider, ten random fingers, mouse + fingers + wheel with the touch device before and after the tablet |
+| `tests/run_scripts_test.sh` (run by `linux/build.sh`) | 1.18.1: the six `run-gui.sh` / `run-terminal.sh` launchers against a fake QEMU: touch mode (`auto`, `pointer`, `native`, `off`, `RIOOS_TOUCH=0`, X11 / Wayland / SDL / Cocoa), `RIOOS_ZOOM`, `RIOOS_GL`, the stderr filter (a 20000-line warning flood becomes one note, other messages and stdout pass), QEMU's exit status, a bad mode is refused (208 checks) |
+| `tests/qemu_gui_flush.py` (sessions `fidelity economy ramfb`) | 1.18.1, real QEMU: after unlock, apps, wheel scrolling, the brightness slider (whole-picture dimming), control centre, Terminal and a burst of swipes, the picture QEMU shows (`screendump`, guest stopped) equals the guest frame buffer read from guest memory (`pmemsave`) pixel for pixel - with virtio-gpu and with ramfb; the pixels sent per flush stay inside the viewport and idle sends nothing |
 | `tests/gui_host_v117.inc` (part of `gui_host_test.cpp`) | 1.17.0: settings file format and a fuzz of it, time zone table, persistence (debounce, one write per drag, no rewrite of the same content, restart reads it back), light theme and dimming pixel by pixel, wallpapers and previews in both themes, synthesised sound (frequency, envelope, volume, priority, device vanishing mid-sound), the alarm service (minute detection, catch-up, snooze, clock jumps, no sound card, ring screen), timer ring, Phone ring-back tone, every Settings page, **render caches (the screen with and without sprites is identical)**, no leaks |
 | `tests/qemu_gui_v117.py` (sessions `pump ctrlc persist sound`) | real QEMU: GUI frame gaps during `sleep`, `ping`, `seq 1 20000`, `find /`; Ctrl+C from serial, virtio keyboard and the GUI Terminal; dark mode, brightness, wallpaper and time zone survive a reboot with the same disk image and the file reads back; the alarm and timer reach a virtio-sound device (QEMU `wav` capture: frequencies, burst pattern, volume as amplitude, stop on Berhenti, ring on the lock screen) |
 | `tests/qemu_perf.py`, `tests/gui_bench.sh` (developer) | boot / idle CPU / latency / throughput / GUI cost per frame on QEMU for two builds side by side, and the host cost of a GUI frame per scenario (`bash tests/gui_bench.sh prof` prints a gprof profile) |
 | `tests/qemu_regression.py`, `qemu_devices.py`, `qemu_net_tests.py` | the 1.14 regression suites (the GUI sessions are chained into `qemu_regression.py`; skip with `RIOOS_SKIP_GUITESTS=1`) |
 | `tools/gui_ref_shot.py` + `tools/gui_compare.py` (developer) | renders the original page in headless Chromium at the same scale and reports the mean pixel difference per screen (lock 0.74, home 0.94, control centre 8.96, placeholder 0.17, Phone 0.48, Settings 1.73, Messages 0.55/0.35, Clock 0.38, on a 0-255 scale) |
 
-Test results for this release (build, host tests, QEMU sessions, regression) are in `tests/TEST_MATRIX.md`, Round 16 (1.18.0); Round 15 is 1.17.0, Round 14 is 1.16.0 and Round 12 the 1.15.0 GUI release.
+Test results for this release (build, host tests, QEMU sessions, regression) are in `tests/TEST_MATRIX.md`, Round 17 (1.18.1); Round 16 is 1.18.0, Round 15 is 1.17.0, Round 14 is 1.16.0 and Round 12 the 1.15.0 GUI release.
 
 ### Screenshots
 

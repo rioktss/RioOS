@@ -87,9 +87,16 @@ Not any more for commands that print, wait on the network or `sleep` (since 1.17
 
 ## Does the touch screen work (Termux:X11, a phone, a touch laptop)?
 
-Yes, since 1.18.0, in a QEMU window that sends touch events (GTK, which is the default of the Termux / Linux scripts): a finger taps, drags, swipes and scrolls like the mouse, and the on-screen keyboard works. The run scripts add `virtio-multitouch-device`
-(QEMU 8.1 or newer; `RIOOS_TOUCH=0` leaves it out). In Termux:X11 choose the touchscreen input mode **Direct touch** in its preferences. Only the first finger counts (no pinch / two-finger gestures). This was tested here by feeding the same event frames
-that the GTK window sends (QMP) - not on a phone. A **Raspberry Pi touch screen** is not supported yet (that needs a driver for the DSI touch controller or USB HID touch reports on real hardware).
+Yes, since 1.18.0: a finger taps, drags, swipes and scrolls like the mouse, and the on-screen keyboard works. 1.18.0 had a bug on X11 (Termux:X11): QEMU's GTK window accepts the touch ids 0-9 only and X11 numbers touches without limit, so after about ten touches
+every touch was rejected ("Unexpected touch slot number: 89 >= 10"), the screen looked frozen and the warnings flooded the terminal. **1.18.1** starts in `RIOOS_TOUCH_MODE=pointer` on X11 (the finger is the mouse, no touch ids involved) and filters the warning.
+In Termux:X11 choose *Simulated touchscreen* in its input preferences if a tap does nothing in *Direct touch*. `RIOOS_TOUCH_MODE=native` gives raw multi-touch (fine on Wayland, limited to ~10 touches on X11). Only the first finger counts (no pinch / two-finger gestures).
+Tested here: the event frames of the GTK window replayed through QMP and the launch scripts against a fake QEMU - **not on a phone** (see [BUILD_AND_RUN.md](./BUILD_AND_RUN.md), *Touch screen*). A **Raspberry Pi touch screen** is not supported yet (that needs a driver for the DSI touch controller or USB HID touch reports on real hardware).
+
+## RioOS is laggy in Termux:X11 / on a phone. What helps?
+
+In order: (1) 1.18.1 or newer (QEMU's warning flood is filtered; only changed rectangles are sent to the window). (2) `RIOOS_ZOOM=off bash termux/run-gui.sh` and set the Termux:X11 display resolution to 1024x768 (no scaling on the CPU).
+(3) Try `RIOOS_GL=1` (OpenGL window, experimental). (4) `RIOOS_DISPLAY=sdl` if your QEMU has SDL. (5) A smaller `RIOOS_MEM` does not help. RioOS runs in QEMU's CPU emulator (TCG) on a phone - there is no KVM in Termux - so everything is slower than on a PC; the GUI's own drawing costs about 0.3 ms of host CPU per frame.
+A real GPU (3D) acceleration is not possible: RioOS draws with a software renderer and has no 3D driver for virgl.
 
 ## Does QEMU keep a CPU core busy while RioOS is idle?
 
