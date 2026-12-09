@@ -43,8 +43,10 @@
 #include "smp.h"
 #include "timer.h"
 #include "version.h"
+#include "virtio_input.h"
 #include "virtio_net.h"
 #include "virtio_snd.h"
+#include "../../games/doom/rioos/rio_doom.h"
 
 extern "C" const uint8_t gui_assets_start[];
 extern "C" const uint8_t gui_assets_end[];
@@ -458,6 +460,37 @@ int plat_audio_write(const int16_t* pcm, int frames)
 }
 
 void plat_audio_close() { snd_stream_close(); }
+
+int plat_doom_start() { return rio_doom_start(); }
+void plat_doom_stop() { rio_doom_stop(); }
+int plat_doom_step() { return rio_doom_step(); }
+
+static void copy_text(char* dst, int cap, const char* src)
+{
+    int n = 0;
+    while (src && src[n] && n < cap - 1) { dst[n] = src[n]; ++n; }
+    dst[n] = 0;
+}
+
+void plat_doom_info(PlatDoomInfo* info)
+{
+    info->state = rio_doom_state();
+    info->frames = rio_doom_frames();
+    info->tics = rio_doom_tics();
+    info->in_level = rio_doom_in_level();
+    info->menu_open = rio_doom_menu_open();
+    info->builtin_wad = rio_doom_wad_builtin();
+    copy_text(info->wad, (int)sizeof(info->wad), rio_doom_wad_name());
+    copy_text(info->message, (int)sizeof(info->message), rio_doom_message());
+    info->heap_free = rio_doom_heap_free();
+    info->heap_size = rio_doom_heap_size();
+}
+
+const uint8_t* plat_doom_frame() { return rio_doom_frame(); }
+const uint32_t* plat_doom_palette() { return rio_doom_palette(); }
+void plat_doom_key(int doomkey, int down) { rio_doom_key(doomkey, down); }
+void plat_doom_resync() { rio_doom_resync(); }
+int plat_keys_poll(uint8_t held[32], uint8_t pressed[32]) { return virtio_input_keys_poll(held, pressed); }
 
 void plat_request_terminal_mode()
 {

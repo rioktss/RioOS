@@ -181,5 +181,5 @@ secondary_hang:
 .section .stack, "aw", %nobits
 .align 12
 stack:
-    .skip 65536     /* was 16 KiB; the shell thread also runs the GUI frame loop (display_idle), which needs headroom */
+    .skip 262144    /* was 16 KiB, then 64 KiB; the shell thread also runs the GUI frame loop (display_idle) and, in the Doom app, one game tic of the engine */
 stack_top:

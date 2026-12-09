@@ -60,7 +60,7 @@ def read_ppm(path):
 
 
 class Guest:
-    def __init__(self, display="gui", gpu="virtio", extra=(), tz=420, mem="128M", smp=None, fwcfg=True, keep_disk=False,
+    def __init__(self, display="gui", gpu="virtio", extra=(), tz=420, mem="256M", smp=None, fwcfg=True, keep_disk=False,
                  devices=True, serial_only=False, disk_from=None, touch=None):
         self.tmp = tempfile.mkdtemp(prefix="rioos-gui-")
         self.disk = os.path.join(self.tmp, "disk.img")

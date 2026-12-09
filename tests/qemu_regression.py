@@ -6,7 +6,7 @@ Runs real boots on a throw-away copy of storage/disk.img and checks the console 
 Sessions: core/ELF/job-control/scripting/security/FS, storage backends (NVMe, AHCI, root-on-NVMe),
 SMP (-smp 4), network (DHCP, TCP server, IPv6, ping) against tests/qemu_fake_peer.py, shell extras, USB xHCI,
 device tests (tests/qemu_devices.py: USB hubs/hot-plug/tablet, virtio-gpu, virtio-sound, virtio-9p),
-native GUI (tests/qemu_gui.py: display modes, input dispatcher, screens and apps, Terminal app, fallbacks),
+native GUI (tests/qemu_gui.py: display modes, input dispatcher, screens and apps, Terminal app, fallbacks, Files app, Doom (1.19.0: the real engine, 256 MiB RAM)),
 GUI v1.17 (tests/qemu_gui_v117.py: pump hooks, Ctrl+C, persistent settings, alarm and volume sounds),
 GUI v1.18 (tests/qemu_gui_touch.py: touch screen through virtio-multitouch, fed like QEMU's GTK window feeds fingers),
 GUI v1.18.1 (tests/qemu_gui_flush.py: rectangle flush, host picture == guest frame buffer; tests/run_scripts_test.sh: launcher scripts),
@@ -25,7 +25,7 @@ total = 0
 
 def run(cmds, extra=(), disk=True, boot=8, wait=2, env=None, base_disk=None, monitor=None):
     args = [QEMU] + (["-L", os.environ["QEMU_BIOS"]] if os.environ.get("QEMU_BIOS") else []) + ["-M", "virt,gic-version=2,virtualization=on", "-global", "virtio-mmio.force-legacy=false",
-            "-cpu", "cortex-a72", "-m", "128M", "-nographic", "-monitor", ("unix:%s,server,nowait" % monitor) if monitor else "none", "-kernel", KERNEL, "-no-reboot"]
+            "-cpu", "cortex-a72", "-m", "256M", "-nographic", "-monitor", ("unix:%s,server,nowait" % monitor) if monitor else "none", "-kernel", KERNEL, "-no-reboot"]
     if disk:
         args += ["-drive", "if=none,format=raw,file=%s,id=vd0" % (base_disk or os.path.join(TMP, "disk.img")),
                  "-device", "virtio-blk-device,drive=vd0"]
@@ -137,7 +137,7 @@ check("shell2", log, "hi\r\nmore", "cat: file not found", "==> /home/user/r1.txt
 log = run(C("ls /tmp", "ls /home/user/r1.txt"))
 check("tmp", log, "VFS: tmpfs mounted on /tmp.")
 log = run(C("fastfetch", "fastfetch --plain", "fastfetch -n -p | grep Kernel", "neofetch -h", "fastfetch --bogus", "man fastfetch", "which neofetch"), wait=3)
-check("fastfetch", log, "\x1b[1;36mOS\x1b[0m: RioOS aarch64", "\x1b[0m@\x1b[1;36mRioOS\x1b[0m", "\x1b[100m   ", ".d$$b", "OS: RioOS aarch64", "Kernel: Mykernel 1.18.1", "CPU: Cortex-A72 (1)",
+check("fastfetch", log, "\x1b[1;36mOS\x1b[0m: RioOS aarch64", "\x1b[0m@\x1b[1;36mRioOS\x1b[0m", "\x1b[100m   ", ".d$$b", "OS: RioOS aarch64", "Kernel: Mykernel 1.19.0", "CPU: Cortex-A72 (1)",
       "Memory: ", "Heap: ", "Disk (/): ", "Local IP: ", "Processes: ", "Packages: ", "Scheduler: preemptive, 100 Hz", "usage: fastfetch [--no-logo|-n] [--plain|-p]",
       "unknown option '--bogus'", "NAME: fastfetch", "neofetch: shell built-in")
 piped = log.split(">>> fastfetch -n -p | grep Kernel", 1)[1].split(">>>", 1)[0] if ">>> fastfetch -n -p | grep Kernel" in log else ""

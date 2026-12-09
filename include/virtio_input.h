@@ -53,5 +53,8 @@ int virtio_input_pointer_ready();
 int virtio_input_poll(struct RioInputEvent* event);
 /* Non-blocking translated key input, for interactive kernel/user programs. */
 int virtio_input_try_get_key(char* key);
+/* The keys of the virtio keyboard as down / up state: held[] = down now, pressed[] = went down since the last call (cleared by it), one bit
+   per Linux key code 0..255. Returns 1 when a virtio keyboard exists. */
+int virtio_input_keys_poll(uint8_t held[32], uint8_t pressed[32]);
 
 #endif

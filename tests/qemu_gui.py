@@ -24,7 +24,7 @@
 """RioOS native GUI on QEMU: boot modes, mode switching (shell commands + Ctrl+Alt+F1/F2), input through the single
 dispatcher (virtio and USB), every screen and app, the Terminal app on top of the real shell, fallbacks (ramfb, no display).
 Screenshots (PNG) are written to $GUI_SHOTS (default: a temp dir, printed at the end) so they can be looked at.
-usage: python3 tests/qemu_gui.py [session ...]     sessions: gui apps modes terminal fallback usb osk files
+usage: python3 tests/qemu_gui.py [session ...]     sessions: gui apps modes terminal fallback usb osk files doom doomwad
 Prints PASS/FAIL lines and a final 'gui: N checks, M failed' line (exit 1 on any FAIL)."""
 import os, re, sys, tempfile, time
 
@@ -32,7 +32,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from qemu_gui_lib import Guest, find_qemu, have_user_net, read_ppm  # noqa: E402
 import subprocess  # noqa: E402
 
-ONLY = [a for a in sys.argv[1:] if a in ("gui", "apps", "modes", "terminal", "fallback", "usb", "osk", "files")]
+ONLY = [a for a in sys.argv[1:] if a in ("gui", "apps", "modes", "terminal", "fallback", "usb", "osk", "files", "doom", "doomwad")]
 SHOTS = os.environ.get("GUI_SHOTS") or tempfile.mkdtemp(prefix="rioos-gui-shots-")
 os.makedirs(SHOTS, exist_ok=True)
 fails = 0
@@ -42,6 +42,7 @@ VX0, VX1 = 256, 768            # the 512 x 768 viewport inside the 1024 x 768 fr
 DOCK = {"phone": (411, 725), "messages": (478, 725), "clock": (545, 725), "settings": (612, 725)}
 TERMINAL_ICON = (339, 455)
 FILES_ICON = (454, 455)
+DOOM_ICON = (570, 455)
 
 
 def ok(name, cond, detail=""):
@@ -337,7 +338,7 @@ def session_modes():
         out = g.type("help system", 1.5)
         ok("help system lists display", "display [terminal|gui|serial]" in out, out[-200:])
         out = g.type("version", 1.0)
-        ok("version 1.18.1", "1.18.1" in out)
+        ok("version 1.19.0", "1.19.0" in out)
         # many switches in a row: no leak / crash
         for _ in range(4):
             g.type("startgui", 2.0); g.type("stopgui", 1.5)
@@ -618,8 +619,220 @@ def session_files():
         g.close()
 
 
+def doom_status(g):
+    """The Doom line of `display`: (state text, frames, tics, in level, menu open, heap free KB) - numbers are 0 when it is not running."""
+    out = g.type("display", 1.5)
+    m = re.search(r"Doom\s+: ([^\r\n]*)", out)
+    line = m.group(1).strip() if m else ""
+    def num(pat):
+        r = re.search(pat, line)
+        return int(r.group(1)) if r else 0
+    return (line, num(r"frames (\d+)"), num(r"tics (\d+)"), "level yes" in line, "menu yes" in line, num(r"heap free (\d+)"))
+
+
+def heap_numbers(g):
+    out = g.type("free", 1.2)
+    m = re.search(r"Heap\s*:\s*(\d+)\s+(\d+)\s+(\d+)", out)
+    return tuple(int(x) for x in m.groups()) if m else (0, 0, 0)
+
+
+def doom_close_menu(g):
+    for _ in range(3):
+        if not doom_status(g)[4]: return
+        g.key("esc"); time.sleep(0.8)
+
+
+def session_doom():
+    print("== doom: the Doom app (Freedoom built in): start, picture, speed, menu, a real game, keys, stick, fire, save, close and come back, quit and play again, leaving the GUI")
+    g = boot("gui")
+    try:
+        time.sleep(2.0)
+        text_heap = None
+        g.type("display terminal", 2.0)
+        text_heap = heap_numbers(g)
+        ok("doom: heap numbers read in text mode", text_heap[0] > 0, str(text_heap))
+        g.type("display gui", 7.0)
+        unlock(g)
+        line = doom_status(g)[0]
+        ok("doom: off before the app is opened", line.startswith("off"), line)
+        home = Shot(g, "80_home")
+        g.tap(*DOOM_ICON); time.sleep(2.0)
+        s0 = Shot(g, "81_loading")
+        ok("doom: window opens (loading screen: red title, no picture yet)", s0.differs(home, VX0, 0, VX1, 768) > 20000)
+        time.sleep(11.0)
+        line, fr, tics, lvl, menu, hfree = doom_status(g)
+        ok("doom: the engine runs on the built-in Freedoom", line.startswith("running (freedoom1.wad, built in)"), line)
+        ok("doom: it is drawing frames", fr > 100 and tics > 50, line)
+        s1 = Shot(g, "82_playing")
+        ok("doom: the picture fills the game area (many colours)", s1.nonblack(VX0, 41, VX1, 423) > 512 * 380 * 0.9)
+        cols = set()
+        for y in range(60, 400, 7):
+            for x in range(VX0 + 4, VX1, 9): cols.add(s1.at(x, y))
+        ok("doom: the picture is a real image (more than 40 colours)", len(cols) > 40, str(len(cols)))
+        ok("doom: touch controls drawn below the picture", s1.nonblack(VX0, 430, VX1, 740) > 15000)
+        ok("doom: the red TEMBAK button", s1.avg(VX0 + 300, 500, VX0 + 340, 520)[0] > 120)
+        ok("doom: header shows the title", s1.count(VX0 + 10, 8, VX0 + 70, 32, lambda r, g_, b: r > 150 and g_ < 90) > 40)
+        ok("doom: letterbox stays black", s1.nonblack(0, 0, VX0, 768) == 0 and s1.nonblack(VX1, 0, 1024, 768) == 0)
+        t0 = time.time(); a = doom_status(g)[2]
+        time.sleep(3.0)
+        b = doom_status(g)[2]
+        rate = (b - a) / (time.time() - t0)
+        ok("doom: game speed (tics per second, 35 is full speed)", rate > 12, "%.1f" % rate)
+        st = status(g)
+        m = re.search(r"peak (\d+) of (\d+)", st)
+        ok("doom: the engine fits the shell stack with headroom", bool(m) and int(m.group(1)) < int(m.group(2)) // 2, st[-200:])
+        ok("doom: GUI frames keep coming", "GUI          : running" in st)
+
+        # a physical keyboard: any key opens the menu; New game -> episode -> skill
+        g.key("ret"); time.sleep(1.2)
+        ok("doom: Enter opens the menu", doom_status(g)[4])
+        s2 = Shot(g, "83_menu")
+        ok("doom: the menu is drawn", s2.differs(s1, VX0, 41, VX1, 423) > 3000)
+        g.key("ret"); time.sleep(1.0); g.key("ret"); time.sleep(1.0); g.key("ret"); time.sleep(1.0)
+        g.key("ret"); time.sleep(8.0)
+        line, fr, tics, lvl, menu, hfree = doom_status(g)
+        ok("doom: a new game is running (level, menu closed)", lvl and not menu, line)
+        ok("doom: the engine heap has room left", hfree > 200, line)
+        # a real game: the save menu opens (in the demo it refuses)
+        g.key("f2"); time.sleep(1.0)
+        ok("doom: F2 opens the save menu (a real game, not the demo)", doom_status(g)[4])
+        g.key("ret"); time.sleep(0.8); g.key("ret"); time.sleep(2.0)
+        ok("doom: the save is written (menu closed)", not doom_status(g)[4])
+        out = g.type("ls /home/user/games/doom", 1.2)
+        ok("doom: the savegame is a file in ~/games/doom", "dsg" in out, out[-200:])
+        # touch: the stick walks
+        a1 = Shot(g, "84_before_walk")
+        g.move(388, 606); g.button(True); time.sleep(0.3); g.move(388, 540); time.sleep(2.0)
+        a2 = Shot(g, "85_walking")
+        ok("doom: the stick is drawn pulled up", a2.differs(a1, VX0 + 20, 500, VX0 + 250, 720) > 800)
+        g.button(False); time.sleep(0.8)
+        ok("doom: walking changes the picture", a2.differs(a1, VX0, 41, VX1, 330) > 3000)
+        # touch: fire; the ammo number at the left of the status bar changes
+        b1 = Shot(g, "86_before_fire")
+        g.move(256 + 326, 536); g.button(True); time.sleep(0.6); g.button(False); time.sleep(0.8)
+        b2 = Shot(g, "87_after_fire")
+        ok("doom: TEMBAK fires (the ammo counter changed)", b2.differs(b1, VX0 + 4, 368, VX0 + 70, 404, 40) > 40)
+        # the latch AUTO keeps firing without a finger
+        g.tap(256 + 55, 449); time.sleep(1.5)
+        c1 = Shot(g, "88_auto")
+        time.sleep(1.5)
+        c2 = Shot(g, "88_auto2")
+        ok("doom: AUTO keeps firing (the ammo keeps dropping)", c2.differs(c1, VX0 + 4, 368, VX0 + 70, 404, 40) > 20)
+        g.tap(256 + 55, 449); time.sleep(0.8)
+        # MENU button opens Doom's menu, the stick moves the cursor, OK takes it
+        g.tap(256 + 455, 449); time.sleep(1.0)
+        ok("doom: MENU opens Doom's menu", doom_status(g)[4])
+        d1 = Shot(g, "89_menu_cursor0")
+        g.move(388, 606); g.button(True); time.sleep(0.2); g.move(388, 680); time.sleep(0.5); g.button(False); time.sleep(0.5)
+        d2 = Shot(g, "89_menu_cursor1")
+        ok("doom: the stick moves the menu cursor", d2.differs(d1, VX0 + 60, 80, VX0 + 340, 360) > 40)
+        g.tap(256 + 304, 704); time.sleep(0.8)                # OK
+        d3 = Shot(g, "89_menu_entered")
+        ok("doom: OK enters the selected item (another menu)", d3.differs(d2, VX0, 41, VX1, 423) > 1500)
+        g.key("esc"); time.sleep(0.8)
+        ok("doom: Esc leaves the menu", not doom_status(g)[4])
+
+        # close with the X: the game stays, but is not run; opening it again goes on
+        g.tap(256 + 476, 20); time.sleep(2.0)
+        s3 = Shot(g, "90_closed")
+        ok("doom: X closes the window (home screen)", s3.differs(home, VX0, 100, VX1, 700, 40) < 3000)
+        line, fr, tics1, *_ = doom_status(g)
+        ok("doom: the game is still there while the window is closed", line.startswith("running"), line)
+        time.sleep(2.0)
+        tics2 = doom_status(g)[2]
+        ok("doom: a closed window does not run the game", tics2 == tics1, "%d %d" % (tics1, tics2))
+        g.tap(*DOOM_ICON); time.sleep(2.5)
+        tics3 = doom_status(g)[2]
+        time.sleep(1.5)
+        tics4 = doom_status(g)[2]
+        ok("doom: opening it again goes on where it was (no restart)", tics3 >= tics2 and tics4 > tics3 and tics4 < tics2 + 400, "%d %d %d" % (tics2, tics3, tics4))
+        s4 = Shot(g, "91_reopened")
+        ok("doom: the picture is there at once", s4.nonblack(VX0, 41, VX1, 423) > 512 * 380 * 0.9)
+
+        # quit from Doom's own menu: F10, Y -> the end screen; Main lagi plays again
+        doom_close_menu(g)
+        g.key("f10"); time.sleep(1.0); g.key("y"); time.sleep(2.5)
+        line = doom_status(g)[0]
+        ok("doom: Quit game ends the engine", line.startswith("ended"), line)
+        s5 = Shot(g, "92_ended")
+        ok("doom: end screen with the Main lagi button", s5.nonblack(VX0 + 160, 292, VX0 + 360, 348) > 5000)
+        out = g.type("ls /home/user/games/doom", 1.2)
+        ok("doom: the savegame is still a file after the game ended", "dsg" in out, out[-200:])
+        g.tap(512, 320); time.sleep(12.0)
+        line, fr2, tics5, lvl, menu, hfree = doom_status(g)
+        ok("doom: Main lagi starts the engine again", line.startswith("running") and tics5 > 30, line)
+        s6 = Shot(g, "93_again")
+        ok("doom: the second run draws a picture too", s6.nonblack(VX0, 41, VX1, 423) > 512 * 380 * 0.9)
+        # the savegame of the first run loads in the second (F3, slot 1, Enter)
+        g.key("f3"); time.sleep(1.2)
+        ok("doom: F3 opens the load menu", doom_status(g)[4])
+        g.key("ret"); time.sleep(5.0)
+        line, _, _, lvl, menu, _ = doom_status(g)
+        ok("doom: the saved game loads (menu closes, level)", lvl and not menu, line)
+
+        # leaving the GUI with the game running gives its memory back; the GUI and Doom come back
+        g.type("display terminal", 2.0)
+        line = doom_status(g)[0]
+        ok("doom: leaving the GUI stops the engine", line.startswith("off"), line)
+        h2 = heap_numbers(g)
+        ok("doom: the engine heap went back to the heap (within 1 MB of before)", h2[1] < text_heap[1] + 1024 * 1024, "%s %s" % (text_heap, h2))
+        g.type("display gui", 7.0)
+        unlock(g)
+        g.tap(*DOOM_ICON); time.sleep(12.0)
+        line = doom_status(g)[0]
+        ok("doom: Doom starts again after a GUI restart", line.startswith("running"), line)
+        bad = [w for w in ("[EL1]", "[EL0]", "UNHANDLED", "Execution stopped", "panic", "Not enough memory") if w in g.log]
+        ok("doom: no CPU exception on the serial console", not bad, str(bad))
+    finally:
+        g.close()
+
+
+def session_doomwad():
+    print("== doomwad: a WAD of the user in ~/games/doom wins over the built-in one (order of the names), a broken WAD gives an error screen that can be left")
+    g = boot("gui")
+    try:
+        time.sleep(2.0)
+        g.type("display gui", 3.0)
+        unlock(g)
+        g.type("mkdir -p /home/user/games/doom", 1.0)
+        g.type("echo this is not a WAD file at all > /home/user/games/doom/doom1.wad", 1.0)
+        out = g.type("ls /home/user/games/doom", 1.0)
+        ok("doomwad: the fake WAD is in the game folder", "doom1.wad" in out, out[-200:])
+        g.tap(*DOOM_ICON); time.sleep(9.0)
+        line = doom_status(g)[0]
+        ok("doomwad: a WAD of the folder is used before the built-in one (error, not Freedoom)", line.startswith("error") and "doom1.wad" in line, line)
+        s1 = Shot(g, "94_wad_error")
+        ok("doomwad: the error screen is drawn with the restart button", s1.nonblack(VX0 + 160, 292, VX0 + 360, 348) > 5000)
+        ok("doomwad: the controls are not drawn on the error screen (no picture)", s1.nonblack(VX0, 41, VX1, 250) < 512 * 209 * 0.5)
+        # the order of the names: doom2.wad comes before doom1.wad
+        g.type("echo this is also not a WAD file > /home/user/games/doom/doom2.wad", 1.0)
+        g.tap(512, 320); time.sleep(8.0)
+        line = doom_status(g)[0]
+        ok("doomwad: doom2.wad is chosen before doom1.wad", line.startswith("error") and "doom2.wad" in line, line)
+        # a file below 12 bytes is not a WAD: it is skipped
+        g.type("rm /home/user/games/doom/doom2.wad", 1.0)
+        g.type("rm /home/user/games/doom/doom1.wad", 1.0)
+        g.type("echo tiny > /home/user/games/doom/doom.wad", 1.0)
+        g.tap(512, 320); time.sleep(12.0)
+        line = doom_status(g)[0]
+        ok("doomwad: a file shorter than a WAD header is skipped (Freedoom runs)", line.startswith("running (freedoom1.wad, built in)"), line)
+        s2 = Shot(g, "95_wad_builtin")
+        ok("doomwad: and it draws the game", s2.nonblack(VX0, 41, VX1, 423) > 512 * 380 * 0.9)
+        # the GUI and the shell are healthy
+        st = status(g)
+        ok("doomwad: GUI still running", "GUI          : running" in st)
+        bad = [w for w in ("[EL1]", "[EL0]", "UNHANDLED", "Execution stopped", "panic") if w in g.log]
+        ok("doomwad: no CPU exception on the serial console", not bad, str(bad))
+        # a leave and a re-enter after the error path: no leak
+        g.type("display terminal", 2.0)
+        h = heap_numbers(g)
+        ok("doomwad: heap numbers readable after leaving", h[0] > 0, str(h))
+    finally:
+        g.close()
+
+
 SESSIONS = [("gui", session_gui), ("apps", session_apps), ("terminal", session_terminal), ("modes", session_modes),
-            ("fallback", session_fallback), ("usb", session_usb), ("osk", session_osk), ("files", session_files)]
+            ("fallback", session_fallback), ("usb", session_usb), ("osk", session_osk), ("files", session_files), ("doom", session_doom), ("doomwad", session_doomwad)]
 
 if __name__ == "__main__":
     for name, fn in SESSIONS:

@@ -33,6 +33,7 @@
 #include "thread.h"
 #include "uart.h"
 #include "gui/gui.h"
+#include "../games/doom/rioos/rio_doom.h"
 
 /* the Terminal app resizes the console to its window; this is what it starts with when no GUI ran yet */
 #define HEADLESS_COLS 80
@@ -336,6 +337,22 @@ static void display_status()
         uart_puts(" ms, slowest "); put_u(g_stats.max_frame_ms); uart_puts(" ms, longest gap "); put_u(g_stats.max_gap_ms); uart_puts(" ms");
     }
     else uart_puts("stopped");
+    uart_puts("\r\nDoom         : ");
+    switch (rio_doom_state())
+    {
+    case RIO_DOOM_RUNNING:
+        uart_puts("running ("); uart_puts(rio_doom_wad_name()); uart_puts(rio_doom_wad_builtin() ? ", built in" : ", from ~/games/doom");
+        uart_puts("), frames "); put_u(rio_doom_frames());
+        uart_puts(", tics "); put_u(rio_doom_tics());
+        uart_puts(", level "); uart_puts(rio_doom_in_level() ? "yes" : "no");
+        uart_puts(", menu "); uart_puts(rio_doom_menu_open() ? "yes" : "no");
+        uart_puts(", heap free "); put_u(rio_doom_heap_free() / 1024U);
+        uart_puts(" of "); put_u(rio_doom_heap_size() / 1024U); uart_puts(" KB");
+        break;
+    case RIO_DOOM_ENDED: uart_puts("ended"); break;
+    case RIO_DOOM_ERROR: uart_puts("error: "); uart_puts(rio_doom_message()); break;
+    default: uart_puts("off"); break;
+    }
     InputStats is;
     input_get_stats(&is);
     uart_puts("\r\nInput        : keys "); put_u(is.keys);

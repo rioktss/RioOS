@@ -25,8 +25,8 @@
 #include "memory.h"
 #include "uart.h"
 
-#define RAM_START       0x40000000ULL
-#define RAM_SIZE        (128ULL * 1024ULL * 1024ULL)
+#define RAM_START       RIOOS_RAM_START
+#define RAM_SIZE        RIOOS_RAM_SIZE
 #define RAM_END         (RAM_START + RAM_SIZE)
 #define HEAP_GUARD_SIZE  0x00100000ULL
 

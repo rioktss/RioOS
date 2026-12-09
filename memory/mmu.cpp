@@ -29,10 +29,10 @@
 #include "random.h"
 #include "smp.h"
 
-#define RAM_START 0x40000000ULL
-#define RAM_SIZE (128ULL * 1024ULL * 1024ULL)
+#define RAM_START RIOOS_RAM_START
+#define RAM_SIZE RIOOS_RAM_SIZE
 #define L3_ENTRIES 512
-#define RAM_L3_TABLES 64
+#define RAM_L3_TABLES ((int)(RAM_SIZE / (2ULL * 1024ULL * 1024ULL)))     /* one table maps 2 MiB */
 
 #define DESC_VALID (1ULL << 0)
 #define DESC_TABLE (1ULL << 1)

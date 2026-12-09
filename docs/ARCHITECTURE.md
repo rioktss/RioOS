@@ -420,6 +420,31 @@ The kernel platform forwards it to `fb_present_area()`, which cleans the data ca
 (the host walks the rows with the resource stride) and one `RESOURCE_FLUSH` of the same rectangle. A request that arrives while a flush runs (IRQ or another CPU) is merged into the bounding box and sent by the running one. The host window therefore copies, scales and paints
 only the changed part: the 512-wide viewport in the 1024-wide frame buffer used to cost twice the pixels because whole rows were sent. `virtio_gpu_flush_pixels()` counts the pixels sent (`fbinfo`).
 
+## Doom (v1.19.0)
+
+`games/doom/` holds a complete game, and the GUI app `gui/apps/doom.cpp` drives it. Licences are kept apart (engine GPL-2, data BSD 3-clause, RioOS code MIT): `games/doom/NOTICE.md`.
+
+**The engine runs inside the kernel, as a cooperative task of the GUI.** `games/doom/engine/` is doomgeneric (C, compiled `-O2 -w`: third-party code); `games/doom/rioos/` is our platform layer and a small freestanding C library
+(`rlibc_mem.c` malloc, `rlibc_fmt.c` printf / sscanf without floating point, `rlibc_str.c` string and ctype functions, `rlibc_io.c` stdio and file functions on top of kernel services, plain C compiled `-Wall -Wextra -Werror`);
+`doom_host.cpp` implements the kernel services (`rio_host_*`: allocation, time, log, the game folder). Nothing in the library uses floating point or system calls, so it fits the kernel's `-mgeneral-regs-only` rule.
+
+- **Stepping.** The engine never loops on its own. The app calls `rio_doom_step()` once per GUI frame; it runs `doomgeneric_Tick()` once when a game tic (1/35 s) is due (`I_GetTime` is driven by the kernel timer) and returns. The engine's own wait loop is never entered, so the
+  shell thread is never held for more than one tic. `D_ResyncTiming()` forgets the time that passed while the window was closed.
+- **State.** The linker script (`boot/linker.ld`) gathers the engine's `.data` / `.bss` into the section `.doom_state` (352 KB, `__doom_state_start/end`). `rio_doom_start()` snapshots it once before the first start and restores it before every later one, which is how
+  the game can be left and entered again with global state exactly as at the first run.
+- **exit() and I_Error().** They `rio_longjmp()` (`rio_jmp.S`, saves and restores the callee-saved registers; pairs with `rio_setjmp()`) back to `rio_doom_start()` / `rio_doom_step()`, record "ended" or the error text (what the engine wrote to stderr), and the app shows the end screen.
+- **Memory.** A private heap of 14 MB (fallback 10 MB, one block taken with `plat_alloc` / `rio_host_alloc`) is the engine's malloc; it is given back when the game stops, which `rio_heap_check()` and the QEMU test verify. The picture is `DG_ScreenBuffer`
+  (320x200, palette indices; the app converts with the palette while scaling to 512x384).
+- **Data.** `games/doom/rioos/doom_wad.S` `.incbin`s `games/doom/wad/freedoom1.wad` (29 MB) into the kernel image; the engine opens the WAD through `rlibc_io.c`, which maps the file name to either a WAD in `~/games/doom` (loaded with `fs_read_file` into a heap block, tried first,
+  the IWAD names in the order `doom2 doom doom1 plutonia tnt freedoom2 freedoom1 freedm chex hacx`) or the built-in image (its data stay in the kernel image: never copied as a whole, never freed, read-only). Savegames go through `fs_write_data` to `~/games/doom` (the GUI acts as the logged-in user,
+  who cannot create folders in `/`). doomgeneric's config file code is compiled out upstream (`#if ORIGCODE`), so Doom's own settings are not saved.
+- **Input.** `plat_keys_poll()` reads the raw virtio-keyboard state (`virtio_input_keys_poll`: held keys and keys pressed since the last poll). Every Doom key has several sources (physical key, stick, buttons, aim, latch, tap); a key is "down" while any source holds it, is held for
+  at least 60 ms and at least one engine tic (a quick tap is never lost), and is released only when all sources let go. Weapon switching is edge-triggered in the engine, fire and use are polled (hold at least one tic).
+- **RAM.** The kernel image is about 73 MB (29 MB WAD, 41 MB bss including 17 MB of 9p cache), so `RIOOS_RAM_SIZE` (`include/memory.h`) is **256 MiB** since 1.19.0 (the MMU's L3 tables are derived from it; QEMU must run with `-m 256M`, the run scripts do). The heap
+  spans RAM up to the guard; the page pool (48 MB) is carved from it at boot.
+
+Tests: `tests/gui_host_v119.inc` (the app against a fake engine in `tests/gui_host_platform.cpp`), the `doom` session of `tests/qemu_gui.py` (the real engine in QEMU). Details for users: [GUI.md](./GUI.md), *Doom app*.
+
 ## Touch screen (v1.18.0)
 
 `include/touch_mt.h` is a small header-only state machine (`TouchMt`, `touch_mt_feed`) fed with the raw `virtio_input_event` stream of a multi-touch device: `ABS_MT_SLOT` selects a slot, `ABS_MT_TRACKING_ID >= 0` starts a contact and `-1` ends it,

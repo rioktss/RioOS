@@ -55,7 +55,7 @@ def run(cmds, extra=(), boot=8, wait=2, qmp=False):
     for p in (mon, qsock):
         if os.path.exists(p): os.unlink(p)
     args = [QEMU] + (["-L", os.environ["QEMU_BIOS"]] if os.environ.get("QEMU_BIOS") else []) + [
-        "-M", "virt,gic-version=2,virtualization=on", "-global", "virtio-mmio.force-legacy=false", "-cpu", "cortex-a72", "-m", "128M",
+        "-M", "virt,gic-version=2,virtualization=on", "-global", "virtio-mmio.force-legacy=false", "-cpu", "cortex-a72", "-m", "256M",
         "-nographic", "-monitor", "unix:%s,server,nowait" % mon, "-kernel", KERNEL, "-no-reboot",
         "-drive", "if=none,format=raw,file=%s,id=vd0" % disk, "-device", "virtio-blk-device,drive=vd0"]
     if qmp: args += ["-qmp", "unix:%s,server,nowait" % qsock]

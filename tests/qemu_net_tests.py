@@ -22,7 +22,7 @@ def skip(msg): print("SKIP: " + msg); sys.exit(0)
 
 def run(cmds, boot=8, extra=()):
     args = [QEMU] + (["-L", os.environ["QEMU_BIOS"]] if os.environ.get("QEMU_BIOS") else []) + ["-M", "virt,gic-version=2,virtualization=on", "-global", "virtio-mmio.force-legacy=false",
-            "-cpu", "cortex-a72", "-m", "128M", "-nographic", "-monitor", "none", "-kernel", KERNEL, "-no-reboot",
+            "-cpu", "cortex-a72", "-m", "256M", "-nographic", "-monitor", "none", "-kernel", KERNEL, "-no-reboot",
             "-drive", "if=none,format=raw,file=%s,id=vd0" % os.path.join(TMP, "disk.img"), "-device", "virtio-blk-device,drive=vd0",
             "-netdev", "dgram,id=n0,local.type=inet,local.host=127.0.0.1,local.port=7001,remote.type=inet,remote.host=127.0.0.1,remote.port=7002",
             "-device", "virtio-net-device,netdev=n0,mac=52:54:00:12:34:56"] + list(extra)

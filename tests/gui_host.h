@@ -70,6 +70,26 @@ extern int audio_capture_n;                    /* left channel samples captured 
 extern short audio_capture[1 << 18];
 void audio_reset();
 int audio_zero_crossings(int from, int to);    /* sign changes of the captured left channel in [from, to) */
+/* the fake Doom engine (plat_doom_*): a 320 x 200 picture the test fills, a state the test sets, every key it was given */
+extern int doom_state;                         /* DOOM_OFF / RUNNING / ENDED / ERROR */
+extern int doom_start_rc;                      /* what plat_doom_start does: 0 runs, otherwise it fails with doom_message */
+extern char doom_message[200];
+extern unsigned doom_starts, doom_stops, doom_steps, doom_resyncs;
+extern int doom_step_ret;                      /* what plat_doom_step returns while the game runs (1 = a new picture) */
+extern int doom_end_after;                     /* > 0: the game ends by itself after that many steps (ENDED); < 0: with an error */
+extern int doom_menu, doom_level, doom_builtin;
+extern uint32_t doom_tics;
+extern int doom_key_n;                         /* keys given to plat_doom_key since doom_reset(), each (key << 1) | down (first 512) */
+extern int doom_keys[512];
+extern unsigned char doom_frame[320 * 200];
+extern uint32_t doom_palette[256];
+extern int kbd_present;                        /* plat_keys_poll has a keyboard */
+extern uint8_t kbd_held[32], kbd_pressed[32];
+void kbd_press(int code);                      /* Linux key code down: held and pressed */
+void kbd_release(int code);
+void doom_reset();
+int doom_key_down_count(int key);              /* presses of a Doom key since doom_reset() */
+int doom_key_up_count(int key);
 void fs_reset();
 int fs_exists(const char* path);               /* 1 when the path resolves (links followed) */
 int fs_kind(const char* path);                 /* PFS_* of the entry itself, -1 when missing */

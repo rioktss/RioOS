@@ -178,7 +178,7 @@ Not implemented: secondary CPU release, per-CPU stacks/state, interrupt routing 
 - Scheduler: `SCHED_FIFO`/`SCHED_RR` (1..99, 95 % throttle), weighted-vruntime `SCHED_OTHER`/`SCHED_BATCH`, `SCHED_IDLE`, nice, per-task CPU affinity, priority inheritance.
 - 1:1 threads with per-task 32 KiB kernel stacks and guard pages, TLS, futex (PI, robust, requeue, bitset), pthread/semaphore library, cancellation.
 - Fixed-size tables (processes, run queue, descriptors, pipes, sockets, ...) replaced by dynamic ones; `poll`/`qsort` limits removed.
-- Remaining architectural limits: big kernel lock, <= 8 CPUs, 128 MiB RAM, QEMU-only testing. Details: [MULTITASKING.md](./MULTITASKING.md).
+- Remaining architectural limits: big kernel lock, <= 8 CPUs, 256 MiB RAM, QEMU-only testing. Details: [MULTITASKING.md](./MULTITASKING.md).
 
 
 ## Idle with wfi (v1.15.1)
@@ -225,6 +225,15 @@ Not implemented: secondary CPU release, per-CPU stacks/state, interrupt routing 
 - **Optimisation, measured:** shadow and icon sprites cut a home screen swipe frame from 3.0 ms to 1.0 ms (host) and the QEMU host CPU per frame while dragging from 1.70 ms to 1.17 ms; boot (~0.4 s), idle (1-2 % of a core) and command latency (~5 ms) were already low and did not change.
 - Tests: host tests (75620 checks, ASan + UBSan), `tests/qemu_gui_v117.py` on the real kernel, chained into `qemu_regression.py`. See [GUI.md](./GUI.md) and `tests/TEST_MATRIX.md`, Round 15.
 - Not done: Wi-Fi / Bluetooth / mobile data / battery as real devices (QEMU `virt` has none), a real backlight, edit or delete of alarms, per-app volume, alarms while GUI mode is off (`terminal`, `serial`), a Settings page for the sound card (rate, device), light theme for the home and lock screens.
+
+## Doom (v1.19.0)
+
+- **Done:** a Doom app in the GUI: the doomgeneric engine (GPL-2) runs inside the kernel as a cooperative task (one game tic per GUI frame, `.doom_state` snapshot so it can be left and entered again, exit() / I_Error() by `rio_longjmp`), with its own small C library
+  (`games/doom/libc`, `games/doom/rioos`, no floating point) and the free Freedoom Phase 1 data linked into the kernel image (29 MB; a WAD in `~/games/doom` wins). **Portrait** layout (512x384 picture + touch controls): stick, fire, use, weapon buttons, latches (auto fire, run, strafe, map, menu),
+  aim by dragging the picture; keyboard with Doom's default keys; save / load; the game survives closing the window; "Game selesai" / error screen with a restart button; leaving GUI mode gives the memory back. RAM is **256 MiB** from now on (`RIOOS_MEM`).
+- Tests: `tests/gui_host_v119.inc` (the app against a fake engine; `gui_host_test` 75909 checks, 0 failed), `tests/doom_libc_host_test.c` (the port's C library against the host's: 442195 checks, one real bug found and fixed), the `doom` (45 checks) and `doomwad` (10 checks) sessions of `tests/qemu_gui.py` (the real engine in QEMU). See [GUI.md](./GUI.md) and `tests/TEST_MATRIX.md`, Round 18.
+- Not done: **sound and music** (the engine has no audio backend; the kernel has `virtio-sound` streams that could carry the effects), saving Doom's own settings (the config code is disabled in doomgeneric), two-finger play (the GUI takes one finger only), a landscape / rotated layout,
+  multiplayer, other games, loading a WAD from the GUI (today: copy it to `~/games/doom` and start Doom again) and a bigger disk (the file system is fixed at 16 MB, so `doom.wad` / `doom2.wad` do not fit), a trial on a real phone screen.
 
 ## Touch screen (v1.18.0) and display speed (v1.18.1)
 

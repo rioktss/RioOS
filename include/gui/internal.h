@@ -55,9 +55,9 @@ enum Screen
 };
 
 /* ---- the home screen icons ------------------------------------------------------------------------------------------ */
-#define NUM_ICONS 10         /* grid: 4 + Terminal + Files, dock: 4 */
-#define NUM_GRID_ICONS 6
-#define DOCK_FIRST 6
+#define NUM_ICONS 11         /* grid: 4 + Terminal + Files + Doom, dock: 4 */
+#define NUM_GRID_ICONS 7
+#define DOCK_FIRST 7
 
 struct IconDef
 {
@@ -175,6 +175,7 @@ void prefs_load();                                           /* gui_start: defau
 void prefs_apply();                                          /* push dark mode, brightness and the wallpaper into the compositor */
 void prefs_changed(uint32_t now);                            /* something changed: the file is rewritten a moment later */
 void prefs_tick(uint32_t now);
+void doom_app_shutdown();                                    /* gui_stop: end a Doom game that was left running (gui/apps/doom.cpp) */
 void prefs_flush();                                          /* write now when something is pending (gui_stop) */
 unsigned prefs_writes();                                     /* tests: files written / write attempts that failed */
 unsigned prefs_write_failures();

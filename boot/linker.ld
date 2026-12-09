@@ -32,6 +32,16 @@ SECTIONS
         *(.rodata.*)
     }
 
+    /* the Doom engine's static state (its .data and .bss): saved before the first start and restored before every later one, so the game
+       can be left and entered again (games/doom/rioos/rio_doom.c). Only the engine objects (build/doom/engine) go here. */
+    .doom_state : ALIGN(4096)
+    {
+        __doom_state_start = .;
+        *doom/engine/*.o(.data .data.* .bss .bss.* COMMON)
+        . = ALIGN(16);
+        __doom_state_end = .;
+    }
+
     .data : ALIGN(4096)
     {
         *(.data)

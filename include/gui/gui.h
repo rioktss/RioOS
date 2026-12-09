@@ -120,6 +120,7 @@ extern const App app_clock;
 extern const App app_settings;
 extern const App app_terminal;
 extern const App app_files;
+extern const App app_doom;
 extern const App app_placeholder_calc;
 extern const App app_placeholder_music;
 extern const App app_placeholder_gallery;

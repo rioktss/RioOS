@@ -165,7 +165,7 @@ The default Unix and PowerShell runners use these important settings:
 Machine       : virt
 GIC           : v2
 CPU           : cortex-a72
-Memory        : 128M
+Memory        : 256M
 Console       : nographic
 Kernel        : build/kernel.elf
 Disk          : storage/disk.img
@@ -241,9 +241,11 @@ To run the GUI host test under ASan + UBSan on such a machine, compile the host-
 The QEMU runners also support:
 
 ```bash
-RIOOS_MEM=128M
+RIOOS_MEM=256M
 RIOOS_CPU=cortex-a72
 ```
+
+**1.19.0: 256M is the minimum.** The kernel image is ~73 MB (it contains the 29 MB Freedoom WAD of the Doom app) and the Doom engine takes a 14 MB heap while it runs, so QEMU must be started with `-m 256M` or more. Less is **not supported**: the memory map is built for 256 MiB (`RIOOS_RAM_SIZE` in `include/memory.h`), so with `-m 128M` the kernel still reaches the shell but treats memory that QEMU does not have as RAM. The run scripts of this package default to 256M; more than 256M works but RioOS uses only the first 256 MiB.
 
 Example:
 
@@ -260,7 +262,7 @@ At a high level, `linux/build.sh` performs these stages:
 2. Build the host filesystem formatter/tools
 3. Prepare storage/disk.img
 4. Compile boot and exception entry code
-5. Compile the kernel modules
+5. Compile the kernel modules (5c: the Doom engine and its C library, build/doom/)
 6. Link build/kernel.elf
 7. Inspect/verify the kernel ELF
 8. Run host-side tests

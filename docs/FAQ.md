@@ -98,6 +98,18 @@ In order: (1) 1.18.1 or newer (QEMU's warning flood is filtered; only changed re
 (3) Try `RIOOS_GL=1` (OpenGL window, experimental). (4) `RIOOS_DISPLAY=sdl` if your QEMU has SDL. (5) A smaller `RIOOS_MEM` does not help. RioOS runs in QEMU's CPU emulator (TCG) on a phone - there is no KVM in Termux - so everything is slower than on a PC; the GUI's own drawing costs about 0.3 ms of host CPU per frame.
 A real GPU (3D) acceleration is not possible: RioOS draws with a software renderer and has no 3D driver for virgl.
 
+## Can I play Doom?
+
+Yes, since 1.19.0: the seventh icon of the GUI home screen starts **Doom**. It is **portrait**: the 512x384 picture at the top, a stick, **TEMBAK** (fire), **AKSI** (use), weapon buttons and latches (auto fire, run, strafe, map, menu) below; touching the picture also fires and
+dragging sideways turns. A physical keyboard works with Doom's default keys. The data are the free **Freedoom Phase 1** (not the commercial Doom); a WAD of your own in `~/games/doom` (`doom1.wad`, ...) is used instead - but the disk is 16 MB with ~9 MB free, so only small WADs fit (the shareware `doom1.wad` yes, `doom.wad` / `doom2.wad` no), and it was not tried with a real Doom WAD here. Savegames are kept there. Details: [GUI.md](./GUI.md), *Doom app*.
+
+Limits: **no sound or music**; Doom's own settings are **not saved** between starts (savegames are); one finger only (use the AUTO chip to walk and fire); RioOS now needs **256 MiB of RAM** (`RIOOS_MEM`, default 256M in the run scripts); starting the engine blocks the GUI for ~1-2 s;
+tested on QEMU, **not on a phone**. Licences: the engine is GPL-2, Freedoom is BSD 3-clause, RioOS is MIT ([`games/doom/NOTICE.md`](../games/doom/NOTICE.md)).
+
+## Why does RioOS need 256 MiB of RAM now?
+
+The kernel image grew to ~73 MB in 1.19.0 (the 29 MB Freedoom WAD is linked in, plus 41 MB of static buffers) and Doom takes a 14 MB heap while it runs. Run QEMU with `-m 256M` (the scripts do; `RIOOS_MEM=256M`). Less is **not supported**: the kernel's memory map is built for 256 MiB (it still reaches the shell with `-m 128M`, but it then treats memory that QEMU does not have as RAM, so a large allocation can fault) and Doom reports "Not enough memory to start Doom" when its heap does not fit.
+
 ## Does QEMU keep a CPU core busy while RioOS is idle?
 
 Not since 1.15.1. Earlier versions polled their input devices in a loop and QEMU showed 100 % of one host core even at an empty prompt (in every mode, `serial` included).

@@ -122,6 +122,10 @@ static VirtqDesc status_desc[INPUT_DEVICE_COUNT][1] __attribute__((aligned(16), 
 static VirtqAvail status_avail[INPUT_DEVICE_COUNT] __attribute__((aligned(16), section(".bss.virtio_input")));
 static VirtqUsed status_used[INPUT_DEVICE_COUNT] __attribute__((aligned(16), section(".bss.virtio_input")));
 static uint32_t shift_down = 0;
+/* which keys of the keyboard are down right now (bit per Linux key code 0..255) and which went down since the last read: for programs that
+   need key release too (games). Updated as the events are read, i.e. while input_pump() runs. */
+static uint8_t raw_held[32];
+static uint8_t raw_pressed[32];
 static uint32_t ctrl_down = 0;
 static uint32_t alt_down = 0;
 static uint32_t next_device = 0;
@@ -387,6 +391,7 @@ void virtio_input_init()
 {
     for (uint32_t i = 0; i < INPUT_DEVICE_COUNT; ++i) devices[i].ready = 0;
     shift_down = 0; ctrl_down = 0; alt_down = 0; next_device = 0;
+    for (int k = 0; k < 32; ++k) { raw_held[k] = 0; raw_pressed[k] = 0; }
     int found = 0;
     for (uint32_t i = 0; i < INPUT_DEVICE_COUNT; ++i) found += init_one(i);
 
@@ -475,6 +480,19 @@ static int virtio_input_poll_virtio(struct RioInputEvent* event)
         if (!device->is_pointer)
         {
             if (raw.type != INPUT_EV_KEY) continue;
+            if (raw.code < 256U)
+            {
+                uint8_t bit = (uint8_t)(1U << (raw.code & 7U));
+                if (raw.value != 0)
+                {
+                    raw_held[raw.code >> 3] = (uint8_t)(raw_held[raw.code >> 3] | bit);
+                    if (raw.value == 1) raw_pressed[raw.code >> 3] = (uint8_t)(raw_pressed[raw.code >> 3] | bit);
+                }
+                else
+                {
+                    raw_held[raw.code >> 3] = (uint8_t)(raw_held[raw.code >> 3] & (uint8_t)~bit);
+                }
+            }
             if (raw.code == 42U || raw.code == 54U) { shift_down = raw.value != 0 ? 1U : 0U; continue; }
             if (raw.code == 29U || raw.code == 97U) { ctrl_down = raw.value != 0 ? 1U : 0U; continue; }
             if (raw.code == 56U || raw.code == 100U) { alt_down = raw.value != 0 ? 1U : 0U; continue; }
@@ -610,4 +628,15 @@ int virtio_input_try_get_key(char* key)
     if (!key) return 0;
     input_pump();
     return input_key_pop(key);
+}
+
+int virtio_input_keys_poll(uint8_t held[32], uint8_t pressed[32])
+{
+    for (int k = 0; k < 32; ++k)
+    {
+        held[k] = raw_held[k];
+        pressed[k] = raw_pressed[k];
+        raw_pressed[k] = 0;
+    }
+    return virtio_input_keyboard_ready();
 }

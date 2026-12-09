@@ -5,7 +5,7 @@ Set-Location $ProjectRoot
 $Qemu = if ($env:QEMU) { $env:QEMU } else { "qemu-system-aarch64" }
 $Kernel = if ($env:KERNEL) { $env:KERNEL } else { "build/kernel.elf" }
 $Disk = if ($env:DISK) { $env:DISK } else { "storage/disk.img" }
-$Mem = if ($env:RIOOS_MEM) { $env:RIOOS_MEM } else { "128M" }
+$Mem = if ($env:RIOOS_MEM) { $env:RIOOS_MEM } else { "256M" }
 $Cpu = if ($env:RIOOS_CPU) { $env:RIOOS_CPU } else { "cortex-a72" }
 
 if (-not (Get-Command $Qemu -ErrorAction SilentlyContinue)) {

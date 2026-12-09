@@ -32,3 +32,16 @@ images of the RioOS V3 package. Only bitmaps derived from these sources are ship
 The SIL Open Font License 1.1 (https://openfontlicense.org) allows the fonts to be embedded and redistributed (including bitmaps
 derived from them) as long as the copyright notices are kept; the reserved font names are not used for any other font. The Apache
 License 2.0 (https://www.apache.org/licenses/LICENSE-2.0) allows use and redistribution of the icon shapes with this notice.
+
+## Doom (v1.19.0): doomgeneric engine and Freedoom data
+
+Details: [`games/doom/NOTICE.md`](../games/doom/NOTICE.md).
+
+| Part | Where | Licence |
+|---|---|---|
+| **doomgeneric** (the Doom source port by ozkl, derived from the id Software Doom source released under the GPL in 1997) | `games/doom/engine/` (small RioOS changes marked `RIOOS:`) | GNU General Public License, version 2 - full text in `games/doom/COPYING` |
+| **Freedoom Phase 1** (`freedoom1.wad`, game data of the Freedoom project, https://freedoom.github.io) | `games/doom/wad/` (linked into the kernel image by `games/doom/rioos/doom_wad.S`) | BSD 3-clause, Copyright 2001-2024 Contributors to the Freedoom project - `games/doom/wad/FREEDOOM-COPYING.txt`, contributors in `FREEDOOM-CREDITS.txt` |
+
+The Doom app, the platform layer and the small C library in `games/doom/rioos/` and `games/doom/libc/` are the project's own code (MIT). Because the GPL-2
+engine is linked statically into the kernel image, a kernel binary that contains Doom must be distributed together with the complete source (this package)
+under the GPL-2 terms for the engine. Doom is a trademark of id Software / ZeniMax; RioOS is not affiliated with them. No commercial Doom data is included.

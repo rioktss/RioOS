@@ -66,6 +66,14 @@ unsigned prefs_write_calls, prefs_read_calls;
 int tz_set = 420;
 unsigned tz_set_calls;
 int audio_present;
+int doom_state, doom_start_rc, doom_end_after, doom_menu, doom_level, doom_builtin, doom_step_ret, doom_key_n, kbd_present;
+char doom_message[200];
+unsigned doom_starts, doom_stops, doom_steps, doom_resyncs;
+uint32_t doom_tics;
+int doom_keys[512];
+unsigned char doom_frame[320 * 200];
+uint32_t doom_palette[256];
+uint8_t kbd_held[32], kbd_pressed[32];
 int audio_open_now;
 unsigned audio_opens, audio_closes, audio_writes;
 unsigned long long audio_frames;
@@ -111,9 +119,52 @@ void set_frame_buffer(int w, int h)
 
 uint32_t* frame_buffer() { return fb_mem; }
 
+void doom_reset()
+{
+    doom_state = 0;
+    doom_start_rc = 0;
+    doom_message[0] = 0;
+    doom_starts = doom_stops = doom_steps = doom_resyncs = 0;
+    doom_step_ret = 1;
+    doom_end_after = 0;
+    doom_menu = doom_level = 0;
+    doom_builtin = 1;
+    doom_tics = 0;
+    doom_key_n = 0;
+    for (int i = 0; i < 320 * 200; ++i) doom_frame[i] = (unsigned char)(i % 320 < 160 ? 1 : 2);
+    for (int i = 0; i < 256; ++i) doom_palette[i] = 0xFF000000u | ((uint32_t)i << 16) | ((uint32_t)(255 - i) << 8) | (uint32_t)(i / 2);
+    kbd_present = 0;
+    for (int i = 0; i < 32; ++i) kbd_held[i] = kbd_pressed[i] = 0;
+}
+
+void kbd_press(int code)
+{
+    kbd_held[code >> 3] = (uint8_t)(kbd_held[code >> 3] | (1 << (code & 7)));
+    kbd_pressed[code >> 3] = (uint8_t)(kbd_pressed[code >> 3] | (1 << (code & 7)));
+}
+
+void kbd_release(int code) { kbd_held[code >> 3] = (uint8_t)(kbd_held[code >> 3] & ~(1 << (code & 7))); }
+
+int doom_key_down_count(int key)
+{
+    int n = 0;
+    for (int i = 0; i < doom_key_n && i < 512; ++i)
+        if (doom_keys[i] == ((key << 1) | 1)) ++n;
+    return n;
+}
+
+int doom_key_up_count(int key)
+{
+    int n = 0;
+    for (int i = 0; i < doom_key_n && i < 512; ++i)
+        if (doom_keys[i] == (key << 1)) ++n;
+    return n;
+}
+
 void reset()
 {
     now_ms = 1000;
+    doom_reset();
     present_calls = 0;
     present_rows = 0;
     present_px = 0;
@@ -268,7 +319,7 @@ void plat_term_resize(int cols, int rows)
 void plat_sysinfo(PlatSysInfo* info)
 {
     memset(info, 0, sizeof(*info));
-    strcpy(info->kernel, "MyKernel 1.18.1 aarch64");
+    strcpy(info->kernel, "MyKernel 1.19.0 aarch64");
     strcpy(info->cpu, "cortex-a72");
     strcpy(info->gpu, "virtio-gpu 1024x768");
     strcpy(info->net, "virtio-net");
@@ -793,6 +844,84 @@ void plat_audio_close()
     if (!host::audio_open_now) return;
     host::audio_open_now = 0;
     ++host::audio_closes;
+}
+
+int plat_doom_start()
+{
+    ++host::doom_starts;
+    if (host::doom_start_rc != 0)
+    {
+        host::doom_state = DOOM_ERROR;
+        if (!host::doom_message[0]) strcpy(host::doom_message, "fake start failure");
+        return -1;
+    }
+    host::doom_state = DOOM_RUNNING;
+    host::doom_message[0] = 0;
+    host::doom_tics = 0;
+    return 0;
+}
+
+void plat_doom_stop()
+{
+    ++host::doom_stops;
+    if (host::doom_state == DOOM_RUNNING) host::doom_state = DOOM_OFF;
+}
+
+int plat_doom_step()
+{
+    if (host::doom_state != DOOM_RUNNING) return 0;
+    ++host::doom_steps;
+    ++host::doom_tics;
+    if (host::doom_end_after > 0 && --host::doom_end_after == 0)
+    {
+        host::doom_state = DOOM_ENDED;
+        return 1;
+    }
+    if (host::doom_end_after < 0 && ++host::doom_end_after == 0)
+    {
+        host::doom_state = DOOM_ERROR;
+        strcpy(host::doom_message, "fake engine error");
+        return 1;
+    }
+    return host::doom_step_ret;
+}
+
+void plat_doom_info(PlatDoomInfo* info)
+{
+    info->state = host::doom_state;
+    info->frames = host::doom_steps;
+    info->tics = host::doom_tics;
+    info->in_level = host::doom_level;
+    info->menu_open = host::doom_menu;
+    info->builtin_wad = host::doom_builtin;
+    strcpy(info->wad, "freedoom1.wad");
+    strcpy(info->message, host::doom_message);
+    info->heap_free = 4u << 20;
+    info->heap_size = 14u << 20;
+}
+
+const uint8_t* plat_doom_frame() { return host::doom_frame; }
+const uint32_t* plat_doom_palette() { return host::doom_palette; }
+
+void plat_doom_key(int doomkey, int down)
+{
+    if (host::doom_state != DOOM_RUNNING) return;
+    if (host::doom_key_n < 512) host::doom_keys[host::doom_key_n] = (doomkey << 1) | (down ? 1 : 0);
+    ++host::doom_key_n;
+}
+
+void plat_doom_resync() { ++host::doom_resyncs; }
+
+int plat_keys_poll(uint8_t held[32], uint8_t pressed[32])
+{
+    if (!host::kbd_present) return 0;
+    for (int i = 0; i < 32; ++i)
+    {
+        held[i] = host::kbd_held[i];
+        pressed[i] = host::kbd_pressed[i];
+        host::kbd_pressed[i] = 0;
+    }
+    return 1;
 }
 
 void plat_request_terminal_mode() { host::terminal_requested = 1; }

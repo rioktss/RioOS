@@ -41,4 +41,9 @@ uint64_t heap_total();
 uint64_t heap_used();
 uint64_t heap_free();
 
+/* The RAM the kernel is built for: QEMU "virt" with -m 256M (the run scripts and the tests pass it). The Doom port embeds a 29 MB WAD in the
+   kernel image, which is loaded into RAM too; 128 MiB no longer left room for the game. */
+#define RIOOS_RAM_START 0x40000000ULL
+#define RIOOS_RAM_SIZE (256ULL * 1024ULL * 1024ULL)
+
 #endif

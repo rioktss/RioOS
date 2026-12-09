@@ -36,7 +36,7 @@ Status: implemented and covered by `mttest`, `thrtest`, `posixtest`, `ipctest`, 
 
 ## Known limits (honest list)
 - **One big kernel lock.** System calls and the kernel's own work are serialised across CPUs; only user code is parallel. A fine-grained locking conversion was not attempted.
-- At most 8 CPUs (GICv2 limit); RAM size is hard-coded to 128 MiB.
+- At most 8 CPUs (GICv2 limit); RAM size is hard-coded to 256 MiB (QEMU -m 256M; the Doom WAD is part of the kernel image).
 - Blocking calls still re-check their condition on wake-up (event wake + timeout) rather than having per-object wait queues.
 - File I/O through descriptors buffers a whole file (`FD_FILE_MAX` 1 MiB), so large files are slow/limited.
 - Under QEMU TCG with multi-threaded translation and `-smp 4` timing is erratic on 2-core hosts; the regression uses `-accel tcg,thread=single` for SMP runs.

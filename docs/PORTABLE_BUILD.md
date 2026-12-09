@@ -158,7 +158,7 @@ QEMU=/path/to/qemu-system-aarch64 \
 Optional runner settings:
 
 ```bash
-RIOOS_MEM=128M
+RIOOS_MEM=256M
 RIOOS_CPU=cortex-a72
 ```
 

@@ -1,8 +1,8 @@
-# Native GUI (v1.18.1)
+# Native GUI (v1.19.0)
 
 RioOS can show a **phone-style desktop** (loading screen, lock screen, home screen, Phone, Messages, Clock, Settings, a
 Terminal app and a **Files app** for the kernel's file system, with an **on-screen keyboard** so everything works by touch or
-mouse alone; since 1.17.0 with **real alarm sounds, working Settings and a GUI that keeps running during long shell commands**; since 1.18.0 with a **touch screen** that works in Termux:X11 and other touch windows) in the QEMU window. It is a port of the RioOS V3 web prototype (`RIOOS V3/index.html`, `style.css`, `script.js`),
+mouse alone; since 1.17.0 with **real alarm sounds, working Settings and a GUI that keeps running during long shell commands**; since 1.18.0 with a **touch screen** that works in Termux:X11 and other touch windows; since 1.19.0 with **Doom**, a portrait game with touch controls) in the QEMU window. It is a port of the RioOS V3 web prototype (`RIOOS V3/index.html`, `style.css`, `script.js`),
 written as **freestanding C++17 inside the kernel**: no HTML, CSS, JavaScript, browser, WebView, Node, Electron, Qt, SDL, X11,
 Wayland, Linux userland or third-party library is involved. The GUI draws with its own software renderer into the frame buffer
 that the kernel already owns.
@@ -203,6 +203,44 @@ working side by side).
 * Nothing is cached between openings except the current folder, the sort order and the hidden switch; the listing is read again every time the window
   opens and after every change.
 
+### Doom app (1.19.0)
+
+Seventh icon in the grid (dark red, "DOOM"; after Terminal and Files). The game is **doomgeneric** (the Doom source port, GPL-2) running **inside the kernel** with a small C library of its
+own (`games/doom/libc/`, `games/doom/rioos/`), and the data are the free **Freedoom Phase 1** (BSD 3-clause) that is linked into the kernel image (29 MB). The licences are
+kept apart, see [`games/doom/NOTICE.md`](../games/doom/NOTICE.md) and [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).
+
+**Portrait, on purpose.** The GUI viewport is 512x768, so the app does not rotate: the picture is **512x384** (the engine's 320x200 scaled 8/5 sideways and 1.92 vertically)
+at the top and the **touch controls fill the lower half** (y 424-768). Everything is one window of the normal GUI: the title bar shows `DOOM`, the WAD in use and the frame
+rate, the **X** at the top right closes the window (the game keeps its state), a swipe up from the bottom goes home as in every app.
+
+| Control | Effect |
+|---|---|
+| **Stick** (lower left, drag the knob) | walk forward / back and turn left / right; far out = run |
+| **TEMBAK** (fire) | Ctrl (hold = keep firing) |
+| **AKSI** | Space: open doors, switches, lifts |
+| **< Senjata / Senjata >** | previous / next weapon (`[` and `]` in the engine) |
+| **OK / Y / N** | Enter / `y` / `n` for the menu and the "really quit?" question |
+| chips **AUTO, LARI, GESER, PETA, MENU** | latches: auto fire, run, strafe (stick sideways = side step), the automap (Tab) and the Doom menu (Esc) |
+| **the picture itself** | touch = fire, drag sideways = turn (more than 28 px from where the finger landed); not while the menu is open |
+
+Keyboard (virtio or USB, Doom's default keys): arrows move and turn, `,` `.` strafe, Ctrl fire, Space use (in the menu Space and `,` `.` are the typed characters), Shift run, Alt + left / right strafes, `1`-`9` weapons, `[` `]` previous / next weapon, Tab map, Esc menu, Enter / `y` / `n`
+in the menu, F1-F12 as in Doom (F2 save, F3 load, F6 quick save, F9 quick load). A key reaches the game for at least 60 ms and at least one game tic, so a quick tap is never lost.
+Keys held when the window is closed or the GUI stops are released.
+
+**Life cycle.** Opening the app shows "Memuat game..." and starts the engine after ~0.65 s (starting blocks the GUI for ~1-2 s: the engine's data are restored and the 29 MB
+WAD is indexed). Closing the window (X or swipe) **keeps the game** where it was; opening it again resumes without catching up the time that passed. Choosing *Quit game* in the Doom menu
+(or an engine error such as a missing level) shows "Game selesai" / "Doom tidak bisa jalan" with a **Main lagi / Coba lagi** button (Enter does the same). Leaving GUI mode (`display terminal`, `stopgui`)
+stops the engine and gives the memory back; `display gui` and Doom start again from the start. The engine runs one game tic (35 per second) per GUI frame that is due, so Doom never holds the
+shell thread longer than a tic and the rest of the GUI stays responsive.
+
+**Files.** Doom's own folder is `~/games/doom` (`/home/<user>/games/doom`, `/root/games/doom` for root; the GUI acts as the logged-in user, who cannot create folders in `/`). *Save game*
+writes `doomsav0.dsg` ... there (Doom names them itself; the menu offers "SAVE n" because a touch screen has no keyboard); *Load game* reads them back. **A WAD of your own put in that folder wins over the built-in one**
+(`doom2.wad`, `doom.wad`, `doom1.wad`, `plutonia.wad`, `tnt.wad`, `freedoom2.wad`, `freedoom1.wad`, `freedm.wad`, `chex.wad`, `hacx.wad`, in that order; a file shorter than a WAD header is skipped); commercial WADs are not included. **The disk of RioOS is 16 MB with about 9 MB free**, so a WAD of your own must be small: the shareware `doom1.wad` (~4 MB) fits, `doom.wad` / `doom2.wad` (12-15 MB) do not. Only the main WAD (IWAD) is used, no extra PWADs. A WAD that the engine rejects shows the error screen with the engine's message.
+
+**Memory.** The engine gets a private heap of 14 MB (10 MB when memory is short) that is returned when the game stops; its static data (352 KB, gathered by the linker in `.doom_state`) are saved once and
+restored at every start. **The kernel now needs 256 MiB of RAM** (`-m 256M`; the run scripts default to it, `RIOOS_MEM` changes it): the image grew by the 29 MB WAD.
+`display status` shows a `Doom:` line (state, WAD, heap, frames).
+
 ### Settings that work (1.17.0)
 
 Dark mode, brightness, the three volumes, wallpaper, time zone and the other switches are stored in a text file per user,
@@ -295,6 +333,7 @@ version, bounds of every table, 32-bit checksum); a damaged blob is rejected wit
   the radio / battery switches only store the choice (see *Settings that work*).
 * **Terminal:** the kernel shell inside the phone (an addition; the prototype has no terminal), as a fifth icon in the grid.
 * **Files:** (1.16.0) browse the kernel's VFS, open text / binary files, rename, delete (folders with their content), info, new folder / new file, storage card; sixth icon in the grid.
+* **Doom:** (1.19.0) the Doom engine with the free Freedoom data, portrait with a touch stick, fire / use / weapon buttons and latches; menu, new game, save / load, automap, resume after closing the window; seventh icon in the grid.
 * **On-screen keyboard:** (1.16.0) letters / numbers / symbols, number pad and a terminal layout; Phone, Messages, Settings, Clock, Files and Terminal can be used completely by touch or mouse. Settings -> Keyboard layar switches it off.
 * Pointer, wheel and keyboard on virtio devices and USB; **a touch screen (1.18.0)**: the first finger is the pointer, so tap / drag / swipe / sliders / on-screen keyboard work with a finger in Termux:X11 (1.18.1: as a pointer on X11); switching modes any number of times; fallbacks: ramfb instead of virtio-gpu, and no display.
 
@@ -322,6 +361,7 @@ version, bounds of every table, 32-bit checksum); a damaged blob is rejected wit
   no long-press menu. On X11 (Termux:X11) the finger is a plain pointer (`RIOOS_TOUCH_MODE=pointer`, 1.18.1; in Termux:X11 *Simulated touchscreen* is the safest input mode, see BUILD_AND_RUN.md); `native` (raw multi-touch, QEMU 8.1+ `virtio-multitouch-device`) is for Wayland and
   was verified here only by feeding the event frames through QMP: a real phone screen and Termux:X11 itself were not tried on hardware (the 1.18.0 freeze was found that way: by a user on a phone), and the SDL backend sends mouse events, so it never needed this.
   A **Raspberry Pi touch screen** (DSI / USB HID touch panels on real hardware) is not supported yet: there is no driver for it (the USB HID code handles absolute pointers, not multi-touch reports).
+* **Doom (1.19.0):** **no sound or music** (the engine runs without audio); **Doom's own settings (screen size, mouse and key bindings, ...) are not saved between starts** - the engine's config file code is disabled in the source it comes from (only the savegames are kept); one finger only, so you cannot walk and fire with two fingers at the same time: use the **AUTO** chip (auto fire) or let the stick finger fire through the picture; starting the engine blocks the GUI for ~1-2 s; **needs 256 MiB RAM**; the frame rate is whatever QEMU TCG gives (about 34 fps measured here, the game itself is capped at 35); no multiplayer / network game; **it was tested on QEMU (touch fed through QMP and the host GUI test), not on a real phone screen**; the WAD can't be changed without a rebuild except by putting a small one (under ~9 MB, the free space of the 16 MB disk) in `~/games/doom`; **a user WAD was tested only with broken / tiny files** (the order of names, the error screen) because no small valid IWAD was available here - the shareware `doom1.wad` itself was **not** run; Freedoom is not the commercial Doom (other maps, other graphics).
 * The console model is not reflowed when the Terminal app resizes it; long lines are clipped in the app window.
 * 2D only: no 3D/virgl, no hardware cursor, no resolution change (fixed 1024x768 scanout), QEMU `virt` only; real hardware was not tested.
 * **On-screen keyboard:** US letter layout only; no input method, emoji, swipe typing, auto-correct, key sound or long-press accent popups. It
@@ -348,7 +388,7 @@ version, bounds of every table, 32-bit checksum); a damaged blob is rejected wit
 | Frame time under QEMU TCG (2 shared host cores) | `display status` after opening/closing apps: 3743 frames, 1362 of them animating, slowest frame 80 ms; static screens present nothing |
 | Frame cost (1.17.0, host `-O2`, `tests/gui_bench.sh`) | page swipe on the home screen **3018 us -> 1040 us per frame** (-66 %), the "home" gesture 1631 -> 592 us, thanks to the shadow and icon sprites; an idle frame costs under 1 us. Under QEMU (`tests/qemu_perf.py`, pointer dragging on the home screen) the host CPU per GUI frame went from 1.70 ms to 1.17 ms (-31 %) |
 | Boot / idle / latency (1.17.0, QEMU TCG, median of 3) | prompt after ~0.4 s, idle 1.3-1.8 % of a host core (terminal and GUI), `echo` round trip 4-5 ms, `seq 1 20000` 0.2-0.3 s; none of them changed between 1.16.0 and 1.17.0 |
-| Kernel image growth | about 1.9 MB (asset blob) + GUI code |
+| Kernel image growth | about 1.9 MB (asset blob) + GUI code; **1.19.0: +29 MB** (the Freedoom WAD) + the engine (~1 MB) + 41 MB of bss, so RAM is 256 MiB |
 | Idle CPU | a static screen does no drawing (`gui_frame()` only checks events and the clock). Since 1.15.1 the shell thread sleeps in `wfi` between ticks when nothing else is ready (see [ARCHITECTURE.md](./ARCHITECTURE.md), *Idle*): QEMU shows about 1-2 % of one host core on the lock and home screens and in the text modes, about 4 % with the stopwatch running (it redraws every frame). Before 1.15.1 the idle loop polled with `yield` and QEMU showed 100 % of a core in every mode, `serial` included. The GUI is polled once per tick, so frames come at up to ~100 per second |
 
 ## 7. Files
@@ -373,6 +413,9 @@ except `include/version.h` (the file system API that the Files app calls already
 the `run-gui` / `run-terminal` scripts (`termux/`, `linux/`, `macos/`, `windows/`), and changes `drivers/virtio_input.cpp` (touch screen detection, contact handling, routing of mouse
 buttons and the wheel that QEMU sends to the touch device, event queue 8 -> 64 buffers, the swapped `BTN_GEAR_UP` / `BTN_GEAR_DOWN` codes), `tests/qemu_gui_lib.py` (finger helpers, `RIOOS_TEST_TOUCH`),
 `linux/build.sh`, `include/version.h` (1.18.0). The GUI itself (`gui/`) is unchanged: it receives the same pointer events as from the mouse.
+
+1.19.0 adds Doom: `gui/apps/doom.cpp` (the app), `games/doom/` (the engine `engine/`, the C library `libc/`, the platform layer `rioos/`: `rio_doom.c`, `doom_host.cpp`, `doom_wad.S`, `rlibc_*.c`, `rio_jmp.S`; `COPYING`, `NOTICE.md`, `wad/`), the `.doom_state` section in the linker script, `plat_doom_*` and `plat_keys_poll` in `gui/core/platform_kernel.cpp` + `include/gui/platform.h`,
+`app_doom` (`include/gui/gui.h`, `include/gui/internal.h`, `gui/desktop/home.cpp`, `gui/core/gui.cpp`), the `Doom:` line of `display status` (`kernel/display_mode.cpp`), `RIOOS_RAM_SIZE` 256 MiB (`include/memory.h`, `memory/mmu.cpp`, `memory/memory.cpp`), `RIOOS_MEM` default 256M in every run script, `linux/build.sh` (step 5c: engine + libc), tests (`tests/gui_host_v119.inc`, fake engine in `tests/gui_host_platform.cpp`, session `doom` in `tests/qemu_gui.py`), `include/version.h` (1.19.0).
 
 1.18.1 fixes the freeze of the touch screen in Termux:X11 and cuts the cost of a frame on the host: the `run-gui` / `run-terminal` scripts (`termux/`, `linux/`, `macos/`, `windows/`) get `RIOOS_TOUCH_MODE`
 (`pointer` on X11, see above), `RIOOS_ZOOM`, `RIOOS_GL` and a stderr filter; the platform call `plat_present()` now takes a rectangle (`include/gui/platform.h`, `gui/core/platform_kernel.cpp`, `gui/graphics/compositor.cpp`),
@@ -401,7 +444,11 @@ links `gui_assets.o`, then runs the host tests below. The `termux`, `macos` and 
 | `tests/gui_host_test.cpp` (run by `linux/build.sh`, ASan + UBSan) | integer maths, rectangles, colour blending, viewport scaling (12 frame buffer sizes, pointer round trips, letterbox), renderer coverage and **clipping against guard bands** (6000 random draws of every primitive), blur, UTF-8, text wrap/ellipsis, fonts, **damaged asset blobs** (checksum, table corruption fuzz), tweens, scroller, text field, clock/date text, compositor dirty rectangles and present counts, gestures, every app, Terminal available/unavailable, three random-input fuzz runs, allocation-failure injection (gui_start survives every failing allocation point; runtime failures), leak check |
 | `tests/input_host_test.cpp` (ASan + UBSan) | dispatcher: shell queue vs GUI sink, USB/virtio ordering, hotkeys, wheel, overflow, batching, re-entrancy, fuzz |
 | `tests/console_host_test.cpp` | existing console tests + detach/attach/resize/headless |
-| `tests/qemu_gui.py` (sessions `gui apps modes terminal fallback usb osk files`) | real QEMU boots with virtio-gpu: boot into GUI, lock/unlock, every app, clicking, typing, mode switching by hotkey and shell command, Terminal app against the real shell, ramfb fallback, no-display boot, USB keyboard + tablet; **`osk`** (15 checks, real shell): the keyboard slides up in the Terminal app, panel colour and key labels, a command typed by taps only runs in the shell, Backspace and Shift, the handle hides it; the Settings search field raises it and typing filters the list; Messages pans the input bar above it, the typed text shows and a message typed by taps is sent; GUI still running, stack peak below half, no dropped keys (Phone, Clock and the Settings switch are covered by the host tests); **`files`** (29 checks): browse `/`, folders, links, viewer (text and hex), sheet, info, rename by on-screen keyboard taps, new folder / new file, delete of file, link and folder with content, link target kept, `Izin ditolak` at `/`, reopen, no leaks, shell still healthy; screenshots are written as PNG and checked by pixel assertions |
+| `tests/qemu_gui.py` (sessions `gui apps modes terminal fallback usb osk files doom doomwad`) | real QEMU boots with virtio-gpu: boot into GUI, lock/unlock, every app, clicking, typing, mode switching by hotkey and shell command, Terminal app against the real shell, ramfb fallback, no-display boot, USB keyboard + tablet; **`osk`** (15 checks, real shell): the keyboard slides up in the Terminal app, panel colour and key labels, a command typed by taps only runs in the shell, Backspace and Shift, the handle hides it; the Settings search field raises it and typing filters the list; Messages pans the input bar above it, the typed text shows and a message typed by taps is sent; GUI still running, stack peak below half, no dropped keys (Phone, Clock and the Settings switch are covered by the host tests); **`files`** (29 checks): browse `/`, folders, links, viewer (text and hex), sheet, info, rename by on-screen keyboard taps, new folder / new file, delete of file, link and folder with content, link target kept, `Izin ditolak` at `/`, reopen, no leaks, shell still healthy; screenshots are written as PNG and checked by pixel assertions |
+| `tests/gui_host_v119.inc` (part of `gui_host_test.cpp`) | 1.19.0: the Doom app against a fake engine: the icon opens it, layout, loading and start, the picture mapping (palette, 8/5 scaling), every button, the stick (walk, run, strafe, dead zone, one finger only), latches, aim by dragging the picture, menu behaviour, Esc / X / Enter rules, close and resume, end of game and restart, engine error, key release when the window closes or the GUI stops, no stuck keys under a random-touch fuzz, no leaks |
+| `tests/doom_libc_host_test.c` (run by `linux/build.sh`) | 1.19.0: the small C library of the Doom port (heap, printf / sscanf, string, ctype, number functions, qsort) against the host's C library: 442195 checks; it found a real bug (`%#x` of 0) |
+| `tests/qemu_gui.py` session `doomwad` (10 checks, real kernel) | 1.19.0: a file in `~/games/doom` wins over the built-in WAD (a broken `doom1.wad` gives the error screen with the engine's message and a **Coba lagi** button), `doom2.wad` is chosen before `doom1.wad`, a file shorter than a WAD header is skipped, Freedoom runs after the broken files are removed, no CPU exception |
+| `tests/qemu_gui.py` session `doom` (45 checks, real engine) | 1.19.0: Doom starts from the icon in real QEMU (256 MiB), title / menu pixels, new game, the stick moves the player, fire, the latches, close and reopen resumes, save and load (F2 / F3) with a file in `~/games/doom`, quit and *Main lagi*, leaving GUI mode frees the heap, restart after a GUI restart, GUI and shell still healthy, fps shown |
 | `tests/touch_host_test.cpp` (ASan + UBSan, run by `linux/build.sh`) | 1.18.0: the multi-touch state machine of `include/touch_mt.h` with frames shaped like QEMU's GTK window sends them (tap, drag, re-tap, two and ten fingers, the first finger lifted first, out-of-range slots and values, a 4.8-million-event fuzz) |
 | `tests/qemu_gui_touch.py` (sessions `detect finger mixed`) | 1.18.0, real QEMU with `virtio-multitouch-device`, fingers fed through QMP the way the GTK window feeds them: boot message, swipe-to-unlock, tap, the second finger ignored, the first finger released while another is down, no stuck press, a finger dragging the brightness slider, ten random fingers, mouse + fingers + wheel with the touch device before and after the tablet |
 | `tests/run_scripts_test.sh` (run by `linux/build.sh`) | 1.18.1: the six `run-gui.sh` / `run-terminal.sh` launchers against a fake QEMU: touch mode (`auto`, `pointer`, `native`, `off`, `RIOOS_TOUCH=0`, X11 / Wayland / SDL / Cocoa), `RIOOS_ZOOM`, `RIOOS_GL`, the stderr filter (a 20000-line warning flood becomes one note, other messages and stdout pass), QEMU's exit status, a bad mode is refused (208 checks) |
@@ -412,7 +459,7 @@ links `gui_assets.o`, then runs the host tests below. The `termux`, `macos` and 
 | `tests/qemu_regression.py`, `qemu_devices.py`, `qemu_net_tests.py` | the 1.14 regression suites (the GUI sessions are chained into `qemu_regression.py`; skip with `RIOOS_SKIP_GUITESTS=1`) |
 | `tools/gui_ref_shot.py` + `tools/gui_compare.py` (developer) | renders the original page in headless Chromium at the same scale and reports the mean pixel difference per screen (lock 0.74, home 0.94, control centre 8.96, placeholder 0.17, Phone 0.48, Settings 1.73, Messages 0.55/0.35, Clock 0.38, on a 0-255 scale) |
 
-Test results for this release (build, host tests, QEMU sessions, regression) are in `tests/TEST_MATRIX.md`, Round 17 (1.18.1); Round 16 is 1.18.0, Round 15 is 1.17.0, Round 14 is 1.16.0 and Round 12 the 1.15.0 GUI release.
+Test results for this release (build, host tests, QEMU sessions, regression) are in `tests/TEST_MATRIX.md`, Round 18 (1.19.0); Round 17 is 1.18.1, Round 16 is 1.18.0, Round 15 is 1.17.0, Round 14 is 1.16.0 and Round 12 the 1.15.0 GUI release.
 
 ### Screenshots
 

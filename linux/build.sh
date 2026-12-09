@@ -74,6 +74,7 @@ HOST_TOOLS="${MYKERNEL_TOOLS_DIR:-$HOME/.mykernel-tools}"
 mkdir -p "$HOST_TOOLS"
 
 if [[ "$CLEAN" -eq 1 ]]; then
+    rm -rf build/doom
     rm -f build/*.o build/gui/*.o build/kernel.elf build/user_init.elf build/nano.elf build/calc.elf
     rm -f "$HOST_TOOLS"/fs_host_test
     rm -f "$HOST_TOOLS"/fs9p_host_test
@@ -86,7 +87,7 @@ if [[ "$CLEAN" -eq 1 ]]; then
     rm -f "$HOST_TOOLS"/fd_host_test
     rm -f "$HOST_TOOLS"/process_host_test
     rm -f "$HOST_TOOLS"/scheduler_process_host_test
-    rm -f "$HOST_TOOLS"/input_host_test "$HOST_TOOLS"/gui_host_test "$HOST_TOOLS"/touch_host_test
+    rm -f "$HOST_TOOLS"/input_host_test "$HOST_TOOLS"/gui_host_test "$HOST_TOOLS"/touch_host_test "$HOST_TOOLS"/doom_libc_host_test "$HOST_TOOLS"/doom_rlibc_*.o "$HOST_TOOLS"/doom_libc_host_test.o
     rm -f "$HOST_TOOLS"/smp_host_test "$HOST_TOOLS"/console_host_test "$HOST_TOOLS"/sha_host_test "$HOST_TOOLS"/tls_host_test
 fi
 
@@ -127,8 +128,20 @@ GUI_SOURCES=(
     gui/components/ui gui/components/status_bar gui/components/navigation gui/components/osk
     gui/core/gui gui/core/gui_manager gui/core/gui_event gui/core/gui_state gui/core/platform_kernel gui/core/prefs gui/core/sound
     gui/desktop/home gui/desktop/loading gui/desktop/lockscreen gui/desktop/notification gui/desktop/launcher gui/desktop/ringer
-    gui/apps/placeholder gui/apps/settings gui/apps/phone gui/apps/messages gui/apps/clock gui/apps/terminal gui/apps/files
+    gui/apps/placeholder gui/apps/settings gui/apps/phone gui/apps/messages gui/apps/clock gui/apps/terminal gui/apps/files gui/apps/doom
 )
+
+# Doom (games/doom): the engine (doomgeneric, GPL-2, third party C: compiled without warnings-as-errors) and our small C library and
+# platform layer (plain C, -Wall -Wextra -Werror). The engine objects go to build/doom/engine: the linker script keeps their static
+# state together (see rio_doom.c).
+DOOM_ENGINE=(
+    dummy am_map doomdef doomstat dstrings d_event d_items d_iwad d_loop d_main d_mode d_net f_finale f_wipe g_game hu_lib hu_stuff info
+    i_cdmus i_endoom i_joystick i_scale i_sound i_system i_timer memio m_argv m_bbox m_cheat m_config m_controls m_fixed m_menu m_misc
+    m_random p_ceilng p_doors p_enemy p_floor p_inter p_lights p_map p_maputl p_mobj p_plats p_pspr p_saveg p_setup p_sight p_spec p_switch
+    p_telept p_tick p_user r_bsp r_data r_draw r_main r_plane r_segs r_sky r_things sha1 sounds statdump st_lib st_stuff s_sound tables
+    v_video wi_stuff w_checksum w_file w_main w_wad z_zone w_file_stdc i_input i_video doomgeneric
+)
+DOOM_RIOOS=(rlibc_mem rlibc_fmt rlibc_str rlibc_io rio_doom)
 
 # MINIMAL PRINT CUMA INI
 printf 'RioOS build...\n'
@@ -283,6 +296,55 @@ done
 "$CLANG" "${ASMFLAGS[@]}" -c gui/assets/gui_assets.S -o build/gui_assets.o
 GUI_OBJS+=(build/gui_assets.o)
 
+step "5c/9" "Compiling Doom (${#DOOM_ENGINE[@]} engine files + C library)"
+mkdir -p build/doom/engine build/doom/rioos
+DOOM_RES="$("$CLANG" --target=aarch64-none-elf -print-resource-dir)/include"
+DOOM_CFLAGS=(
+    --target=aarch64-none-elf -mcpu=cortex-a72 -mgeneral-regs-only -mstrict-align
+    -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -fno-pie -fno-vectorize -fno-slp-vectorize -ffp-contract=off
+    -fno-unwind-tables -fno-asynchronous-unwind-tables
+    -nostdinc -isystem games/doom/libc -isystem "$DOOM_RES" -Igames/doom/rioos -Igames/doom/engine
+    -std=gnu99 -O2 -DCMAP256 -DDOOMGENERIC_RESX=320 -DDOOMGENERIC_RESY=200 -DNORMALUNIX
+)
+# an object is rebuilt when its source or any header of the port is newer
+doom_stale() {   # doom_stale <object> <source>
+    [[ ! -f "$1" || "$2" -nt "$1" ]] && return 0
+    [[ -n "$(find games/doom/engine games/doom/libc games/doom/rioos -name '*.h' -newer "$1" -print -quit)" ]] && return 0
+    return 1
+}
+DOOM_JOBS="${DOOM_JOBS:-$( (nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2) | head -1)}"
+doom_cc() {   # doom_cc <source> <object> <extra flags...>
+    local src="$1" obj="$2"; shift 2
+    if doom_stale "$obj" "$src"; then
+        "$CLANG" "${DOOM_CFLAGS[@]}" "$@" -c "$src" -o "$obj" || { echo "ERROR: gagal compile $src" >&2; return 1; }
+    fi
+}
+# up to DOOM_JOBS compilers at a time (plain `wait <pid>`: macOS still ships bash 3.2, which has no `wait -n`)
+doom_pids=()
+doom_fail=0
+doom_flush() {
+    local p
+    if [[ "${#doom_pids[@]}" -gt 0 ]]; then
+        for p in "${doom_pids[@]}"; do wait "$p" || doom_fail=1; done
+    fi
+    doom_pids=()
+}
+doom_spawn() {   # doom_spawn <source> <object> <extra flags...>
+    doom_cc "$@" &
+    doom_pids+=("$!")
+    if [[ "${#doom_pids[@]}" -ge "$DOOM_JOBS" ]]; then doom_flush; fi
+}
+for f in "${DOOM_ENGINE[@]}"; do doom_spawn "games/doom/engine/$f.c" "build/doom/engine/$f.o" -w; done
+for f in "${DOOM_RIOOS[@]}"; do doom_spawn "games/doom/rioos/$f.c" "build/doom/rioos/$f.o" -Wall -Wextra -Werror; done
+doom_flush
+[[ "$doom_fail" -eq 0 ]] || exit 1
+"$CXX" "${CXXFLAGS[@]}" -c games/doom/rioos/doom_host.cpp -o build/doom/doom_host.o
+"$CLANG" "${ASMFLAGS[@]}" -c games/doom/rioos/rio_jmp.S -o build/doom/rio_jmp.o
+"$CLANG" "${ASMFLAGS[@]}" -c games/doom/rioos/doom_wad.S -o build/doom/doom_wad.o
+DOOM_OBJS=(build/doom/doom_host.o build/doom/rio_jmp.o build/doom/doom_wad.o)
+for f in "${DOOM_RIOOS[@]}"; do DOOM_OBJS+=("build/doom/rioos/$f.o"); done
+for f in "${DOOM_ENGINE[@]}"; do DOOM_OBJS+=("build/doom/engine/$f.o"); done
+
 step "6/9" "Linking"
 "$LD" -T boot/linker.ld -nostdlib -z max-page-size=0x1000 \
     build/boot.o build/exception_vectors.o build/user_entry.o build/ctx_switch.o build/fpu.o \
@@ -292,7 +354,7 @@ step "6/9" "Linking"
     build/virtio_mmio.o build/virtio_input.o build/virtio_blk.o build/storage.o build/elf.o build/virtio_net.o \
     build/netstack.o build/page_alloc.o build/fault.o build/diag.o build/security.o \
     build/fb.o build/console.o build/console_font.o build/thread.o build/fd.o build/tty.o build/smp.o build/task.o build/futex.o build/mapping.o build/jobs.o build/sha256.o build/script.o build/pci.o build/nvme.o build/ahci.o build/filters.o build/textutils.o build/shellext.o build/usb.o build/tls.o build/crypto.o build/x509.o build/trust.o build/ssh.o build/netserv.o build/fat32.o build/random.o build/virtio_rng.o build/sshkey.o build/virtio_dev.o build/virtio_gpu.o build/virtio_snd.o build/ninep.o \
-    build/input.o build/fwcfg.o build/display_mode.o "${GUI_OBJS[@]}" \
+    build/input.o build/fwcfg.o build/display_mode.o "${GUI_OBJS[@]}" "${DOOM_OBJS[@]}" \
     -o build/kernel.elf
 
 step "7/9" "Verifying ELF"
@@ -425,6 +487,22 @@ host_san_build "$HOST_TOOLS/input_host_test" -Wall -Wextra -pedantic -iquote inc
 "$HOST_TOOLS/input_host_test" > /dev/null
 host_san_build "$HOST_TOOLS/touch_host_test" -Wall -Wextra -pedantic -iquote include -DHOST_TEST tests/touch_host_test.cpp
 "$HOST_TOOLS/touch_host_test" > /dev/null
+# Doom's small C library (games/doom/rioos/rlibc_*.c, plain C) against the host's C library: its functions get the prefix hl_ (tests/doom_libc_rename.h)
+doom_libc_test_build() {
+    local f
+    for f in rlibc_mem rlibc_fmt rlibc_str; do
+        "$CXX" -x c -std=gnu99 -O1 -g -fno-builtin -Wall -Wextra -Werror "$@" -include tests/doom_libc_rename.h -Igames/doom/libc -Igames/doom/rioos \
+            -c "games/doom/rioos/$f.c" -o "$HOST_TOOLS/doom_$f.o" || return 1
+    done
+    "$CXX" -x c -std=gnu99 -O1 -g -Wall -Wextra -Wno-format-nonliteral -Wno-format-security -Wno-format "$@" \
+        -c tests/doom_libc_host_test.c -o "$HOST_TOOLS/doom_libc_host_test.o" || return 1
+    "$CXX" "$@" "$HOST_TOOLS"/doom_rlibc_*.o "$HOST_TOOLS/doom_libc_host_test.o" -o "$HOST_TOOLS/doom_libc_host_test"
+}
+if ! doom_libc_test_build -fsanitize=address,undefined -fno-sanitize-recover=undefined 2>/dev/null; then
+    echo "note: sanitizers unavailable for doom_libc_host_test; building without them"
+    doom_libc_test_build
+fi
+"$HOST_TOOLS/doom_libc_host_test" > /dev/null
 bash tests/run_scripts_test.sh > /dev/null
 GUI_HOST_SRC=()
 for f in gui/graphics/*.cpp gui/components/*.cpp gui/core/*.cpp gui/desktop/*.cpp gui/apps/*.cpp; do

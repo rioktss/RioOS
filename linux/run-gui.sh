@@ -55,7 +55,7 @@ cd "$PROJECT_ROOT"
 QEMU="${QEMU:-qemu-system-aarch64}"
 KERNEL="${KERNEL:-build/kernel.elf}"
 DISK="${DISK:-storage/disk.img}"
-MEM="${RIOOS_MEM:-128M}"
+MEM="${RIOOS_MEM:-256M}"
 CPU="${RIOOS_CPU:-cortex-a72}"
 DISPLAY_BACKEND="${RIOOS_DISPLAY:-gtk}"
 

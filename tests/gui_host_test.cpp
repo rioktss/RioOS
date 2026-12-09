@@ -147,7 +147,7 @@ static void go_home()
     drag(256, 765, 256, 300, 12);
     settle(1500);
 }
-enum { ICON_TERMINAL = 4, ICON_FILES = 5, ICON_PHONE = 6, ICON_MESSAGES = 7, ICON_CLOCK = 8, ICON_SETTINGS = 9 };
+enum { ICON_TERMINAL = 4, ICON_FILES = 5, ICON_DOOM = 6, ICON_PHONE = 7, ICON_MESSAGES = 8, ICON_CLOCK = 9, ICON_SETTINGS = 10 };
 static void open_icon(int idx)
 {
     Rect b = icon_box_q6(idx);
@@ -2730,6 +2730,7 @@ static void test_alloc_failures()
 }
 
 #include "gui_host_v117.inc"
+#include "gui_host_v119.inc"
 
 #include <time.h>
 template <class F>
@@ -2781,6 +2782,9 @@ int main(int argc, char** argv)
     run_test("test_render_caches", [&] { test_render_caches(); });
     run_test("test_phone_ringback", [&] { test_phone_ringback(); });
     run_test("test_settings_pages", [&] { test_settings_pages(); });
+    run_test("test_doom_app", [&] { test_doom_app(); });
+    run_test("test_doom_keyboard", [&] { test_doom_keyboard(); });
+    run_test("test_doom_edges", [&] { test_doom_edges(); });
     host::audio_present = 0;
     run_test("test_fuzz", [&] { test_fuzz(0xC0FFEE01u, 1500, 1); });
     run_test("test_fuzz", [&] { test_fuzz(0xBADC0DE5u, 1500, 0); });

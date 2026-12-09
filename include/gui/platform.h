@@ -143,6 +143,30 @@ int plat_audio_free();                                         /* periods that c
 int plat_audio_write(const int16_t* pcm, int frames);          /* frames <= period_frames; 0 on success, 1 when every period is busy, negative on error */
 void plat_audio_close();
 
+/* ---- Doom (games/doom): the engine runs inside the kernel; the Doom app steps it once per GUI frame ---- */
+enum { DOOM_OFF = 0, DOOM_RUNNING = 1, DOOM_ENDED = 2, DOOM_ERROR = 3 };
+enum { DOOM_FRAME_W = 320, DOOM_FRAME_H = 200 };
+struct PlatDoomInfo
+{
+    int state;                  /* DOOM_* */
+    uint32_t frames, tics;      /* pictures made / game tics run since the start */
+    int in_level, menu_open, builtin_wad;
+    char wad[40];               /* the IWAD in use */
+    char message[200];          /* why the game ended or failed */
+    uint32_t heap_free, heap_size;
+};
+int plat_doom_start();                        /* 0 on success; otherwise plat_doom_info().message says why */
+void plat_doom_stop();                        /* ends the game and gives its memory back */
+int plat_doom_step();                         /* runs a game tic when one is due; 1 when the picture changed */
+void plat_doom_info(PlatDoomInfo* info);
+const uint8_t* plat_doom_frame();             /* DOOM_FRAME_W x DOOM_FRAME_H palette indices */
+const uint32_t* plat_doom_palette();          /* 256 x 0xFFRRGGBB */
+void plat_doom_key(int doomkey, int down);    /* Doom key code (doomkeys.h) */
+void plat_doom_resync();                      /* the window was away: forget the time that passed */
+/* a physical keyboard as down / up state: bit per Linux key code 0..255, held = down now, pressed = went down since the last call.
+   Returns 0 when there is no such keyboard (the EV_KEY events are then the only keyboard input). */
+int plat_keys_poll(uint8_t held[32], uint8_t pressed[32]);
+
 /* leave GUI mode (back to the text console) */
 void plat_request_terminal_mode();
 
