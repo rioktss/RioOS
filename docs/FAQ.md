@@ -98,6 +98,14 @@ In order: (1) 1.18.1 or newer (QEMU's warning flood is filtered; only changed re
 (3) Try `RIOOS_GL=1` (OpenGL window, experimental). (4) `RIOOS_DISPLAY=sdl` if your QEMU has SDL. (5) A smaller `RIOOS_MEM` does not help. RioOS runs in QEMU's CPU emulator (TCG) on a phone - there is no KVM in Termux - so everything is slower than on a PC; the GUI's own drawing costs about 0.3 ms of host CPU per frame.
 A real GPU (3D) acceleration is not possible: RioOS draws with a software renderer and has no 3D driver for virgl.
 
+## Is there a web browser?
+
+Yes, since 1.20.0: the **eighth icon** of the GUI home screen ("www", teal) is **Browser**, a minimal one. Type an address (or words to search on DuckDuckGo Lite) in the address field, tap links, go back / forward, reload or stop. It opens
+`http://` and `https://` pages (HTTPS is TLS 1.3 with the certificate and the host name checked against `/etc/ssl/certs.pem`; add your own CA with `certs add file.pem`), follows redirects, and shows `file:///` folders and files of RioOS itself.
+It shows **text**: headings, paragraphs, lists, quotes, code, simple tables and links - **no CSS, no JavaScript, no images, no forms (so no logging in), no cookies, no gzip and no TLS 1.2**, so a modern site made of JavaScript shows little or nothing,
+and a server that only speaks TLS 1.2 or insists on compression fails with a message. Sites that serve plain HTML work (the home page lists a few). Two things you will notice: **the serial console is busy while a page loads** (the load runs in the shell; keys typed meanwhile run
+afterwards) and it needs the network (DHCP runs by itself at boot; if the page says "jaringan belum siap" run `dhcp` in the Terminal). It was tested against local HTTP / HTTPS servers on QEMU, **not against the real internet or on a phone**. Details: [GUI.md](./GUI.md), *Browser app*.
+
 ## Can I play Doom?
 
 Yes, since 1.19.0: the seventh icon of the GUI home screen starts **Doom**. It is **portrait**: the 512x384 picture at the top, a stick, **TEMBAK** (fire), **AKSI** (use), weapon buttons and latches (auto fire, run, strafe, map, menu) below; touching the picture also fires and

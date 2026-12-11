@@ -61,7 +61,7 @@ def read_ppm(path):
 
 class Guest:
     def __init__(self, display="gui", gpu="virtio", extra=(), tz=420, mem="256M", smp=None, fwcfg=True, keep_disk=False,
-                 devices=True, serial_only=False, disk_from=None, touch=None):
+                 devices=True, serial_only=False, disk_from=None, touch=None, usernet=True):
         self.tmp = tempfile.mkdtemp(prefix="rioos-gui-")
         self.disk = os.path.join(self.tmp, "disk.img")
         shutil.copy(disk_from or os.path.join(ROOT, "storage", "disk.img"), self.disk)
@@ -73,7 +73,7 @@ class Guest:
                 "-kernel", os.path.join(ROOT, "build", "kernel.elf"), "-no-reboot",
                 "-drive", "if=none,format=raw,file=%s,id=vd0" % self.disk, "-device", "virtio-blk-device,drive=vd0",
                 "-device", "virtio-rng-device"]
-        if have_user_net(args[0]): args += ["-netdev", "user,id=n1,ipv4=on,ipv6=off", "-device", "virtio-net-device,netdev=n1"]
+        if usernet and have_user_net(args[0]): args += ["-netdev", "user,id=n1,ipv4=on,ipv6=off", "-device", "virtio-net-device,netdev=n1"]
         if gpu == "virtio": args += ["-device", "virtio-gpu-device"]
         elif gpu == "ramfb": args += ["-device", "ramfb"]
         # touch screen (virtio-multitouch), as the run scripts add it: after the tablet. Modes of RIOOS_TEST_TOUCH:
@@ -153,7 +153,8 @@ class Guest:
         for n in names: self.hmp("sendkey " + n, 0.15)
 
     def text(self, s):
-        m = {" ": "spc", "\n": "ret", ".": "dot", ",": "comma", "-": "minus", "/": "slash", ":": "shift-semicolon", "+": "shift-equal"}
+        m = {" ": "spc", "\n": "ret", ".": "dot", ",": "comma", "-": "minus", "/": "slash", ":": "shift-semicolon", "+": "shift-equal",
+             "?": "shift-slash", "=": "equal", "&": "shift-7", "_": "shift-minus", "%": "shift-5", "#": "shift-3", "~": "shift-grave_accent"}
         for ch in s:
             if ch in m: self.key(m[ch])
             elif ch.isupper(): self.key("shift-" + ch.lower())

@@ -90,6 +90,19 @@ void kbd_release(int code);
 void doom_reset();
 int doom_key_down_count(int key);              /* presses of a Doom key since doom_reset() */
 int doom_key_up_count(int key);
+/* the fake web (plat_web_*): pages the test scripts. A page is answered after web_queue_ms (queued) + web_run_ms (running) of fake time. */
+extern int web_ready;                          /* plat_web_ready (the network is up) */
+extern int web_queue_ms, web_run_ms;           /* default 100 and 300 */
+extern int web_hold;                           /* non zero: a started job never finishes (it stays running) */
+extern int web_busy;                           /* plat_web_start refuses this many times with -1 */
+extern int web_start_rc;                       /* non zero: plat_web_start returns it (-2: not queued) */
+extern unsigned web_starts, web_cancels, web_releases, web_abandons;
+extern char web_last_url[1100];
+extern char web_urls[16][1100];                /* every url plat_web_start received (first 16) */
+void web_reset();
+/* the answer for a url (replaces an earlier one). error != 0: the fetch fails with it. final_url: where a redirect ended (0: the same) */
+void web_page(const char* url, int status, const char* ctype, const char* body, int error = 0, const char* message = "", const char* final_url = 0, const char* charset = "");
+void web_page_bytes(const char* url, int status, const char* ctype, const void* body, int len);
 void fs_reset();
 int fs_exists(const char* path);               /* 1 when the path resolves (links followed) */
 int fs_kind(const char* path);                 /* PFS_* of the entry itself, -1 when missing */

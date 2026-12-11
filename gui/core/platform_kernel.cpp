@@ -43,6 +43,7 @@
 #include "smp.h"
 #include "timer.h"
 #include "version.h"
+#include "web_job.h"
 #include "virtio_input.h"
 #include "virtio_net.h"
 #include "virtio_snd.h"
@@ -68,6 +69,8 @@ uint32_t plat_millis()
 {
     return (uint32_t)timer_millis();
 }
+
+uint32_t plat_busy_ms() { return plat_millis(); }
 
 uint32_t plat_random()
 {
@@ -460,6 +463,15 @@ int plat_audio_write(const int16_t* pcm, int frames)
 }
 
 void plat_audio_close() { snd_stream_close(); }
+
+int plat_web_ready() { return web::job_net_ready(); }
+int plat_web_start(const char* url) { return web::job_start(url); }
+void plat_web_cancel() { web::job_cancel(); }
+int plat_web_state() { return web::job_state(); }
+void plat_web_progress(int* phase, long long* bytes) { web::job_progress(phase, bytes); }
+const web::FetchResult* plat_web_result() { return web::job_result(); }
+void plat_web_release() { web::job_release(); }
+void plat_web_abandon() { web::job_abandon(); }
 
 int plat_doom_start() { return rio_doom_start(); }
 void plat_doom_stop() { rio_doom_stop(); }

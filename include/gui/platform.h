@@ -26,6 +26,7 @@
 #define RIOOS_GUI_PLATFORM_H
 
 #include "types.h"
+#include "web.h"
 
 /*
  * Everything the GUI needs from the machine it runs on. The kernel implements this in gui/core/platform_kernel.cpp,
@@ -40,6 +41,8 @@ void plat_free(void* p);
 
 /* monotonic milliseconds */
 uint32_t plat_millis();
+/* a millisecond clock to measure how long a piece of work took (time slicing); like plat_millis, but a host test may let it run while the work does */
+uint32_t plat_busy_ms();
 /* pseudo random number (battery simulation, ...) */
 uint32_t plat_random();
 
@@ -166,6 +169,18 @@ void plat_doom_resync();                      /* the window was away: forget the
 /* a physical keyboard as down / up state: bit per Linux key code 0..255, held = down now, pressed = went down since the last call.
    Returns 0 when there is no such keyboard (the EV_KEY events are then the only keyboard input). */
 int plat_keys_poll(uint8_t held[32], uint8_t pressed[32]);
+
+/* ---- the web (the Browser app): one page fetch at a time. The kernel runs it outside the GUI frame (see web_job.h); the state is
+   polled from the app's tick. PW_* are web::JOB_*. ---- */
+enum { PW_IDLE = 0, PW_QUEUED = 1, PW_RUNNING = 2, PW_DONE = 3 };
+int plat_web_ready();                                      /* the network is up */
+int plat_web_start(const char* url);                       /* 0 queued; -1 busy (a job is still around: retry later); -2 not queued */
+void plat_web_cancel();                                    /* queued: dropped at once; running: stops soon and ends in PW_DONE (E_CANCEL) */
+int plat_web_state();                                      /* PW_* */
+void plat_web_progress(int* phase, long long* bytes);      /* web::PH_* and the bytes received so far */
+const web::FetchResult* plat_web_result();                 /* in PW_DONE, until plat_web_release() */
+void plat_web_release();
+void plat_web_abandon();                                   /* the GUI is going away: nobody will read the result */
 
 /* leave GUI mode (back to the text console) */
 void plat_request_terminal_mode();

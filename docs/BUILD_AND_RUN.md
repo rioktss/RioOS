@@ -262,10 +262,10 @@ At a high level, `linux/build.sh` performs these stages:
 2. Build the host filesystem formatter/tools
 3. Prepare storage/disk.img
 4. Compile boot and exception entry code
-5. Compile the kernel modules (5c: the Doom engine and its C library, build/doom/)
+5. Compile the kernel modules (5c: the Doom engine and its C library, build/doom/; 1.20.0: `net/web_job.cpp` and the Browser app / web engine in the GUI sources)
 6. Link build/kernel.elf
 7. Inspect/verify the kernel ELF
-8. Run host-side tests
+8. Run host-side tests (the web engine `web_host_test`, the GUI host test, ... in 1.20.0)
 9. Run release verification
 ```
 

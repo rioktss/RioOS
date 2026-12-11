@@ -239,6 +239,43 @@ void display_boot_finish()
 
 void display_pump() { display_idle(); }
 
+#define DEFER_MAX 4
+static display_job_fn g_deferred[DEFER_MAX];
+static int g_deferred_running = 0;
+
+int display_defer(display_job_fn fn)
+{
+    if (!fn) return -1;
+    for (int i = 0; i < DEFER_MAX; ++i)
+        if (g_deferred[i] == fn) return 0;
+    for (int i = 0; i < DEFER_MAX; ++i)
+        if (!g_deferred[i])
+        {
+            g_deferred[i] = fn;
+            return 0;
+        }
+    return -1;
+}
+
+static uint32_t g_def_calls, g_def_ran, g_def_skip, g_def_why;
+
+void display_run_deferred()
+{
+    ++g_def_calls;
+    if (g_deferred_running || g_in_idle || g_switching) { ++g_def_skip; g_def_why = 1; return; }     /* never inside a GUI frame, a switch or another job */
+    if (interrupt_in_irq() || thread_current() != 0) { ++g_def_skip; g_def_why = 2; return; }
+    g_deferred_running = 1;
+    while (g_deferred[0])
+    {
+        ++g_def_ran;
+        display_job_fn fn = g_deferred[0];
+        for (int i = 0; i + 1 < DEFER_MAX; ++i) g_deferred[i] = g_deferred[i + 1];
+        g_deferred[DEFER_MAX - 1] = 0;
+        fn();
+    }
+    g_deferred_running = 0;
+}
+
 void display_idle()
 {
     if (g_in_idle || g_switching) return;
@@ -360,6 +397,15 @@ static void display_status()
     uart_puts(", wheel "); put_u(is.scroll);
     uart_puts(", hotkeys "); put_u(is.hotkeys);
     uart_puts(", dropped keys "); put_u(is.dropped_keys);
+    {
+        int q = 0;
+        for (int i = 0; i < DEFER_MAX; ++i) q += g_deferred[i] ? 1 : 0;
+        uart_puts("\r\nDeferred     : queued "); put_u((uint64_t)q);
+        uart_puts(", jobs run "); put_u(g_def_ran);
+        uart_puts(", idle checks "); put_u(g_def_calls);
+        uart_puts(", skipped "); put_u(g_def_skip);
+        uart_puts(" (last reason "); put_u(g_def_why); uart_puts(")");
+    }
     uart_puts("\r\nShell stack  : peak "); put_u(stack_peak());
     uart_puts(" of "); put_u((uint64_t)(__stack_top - __stack_bottom)); uart_puts(" bytes");
     uart_puts("\r\nTime zone    : "); put_tz(g_tz_minutes);
@@ -377,11 +423,49 @@ void command_display(const char* argument)
     if (n == 0 || name_equal(word, "status")) { display_status(); return; }
     if (name_equal(word, "help") || name_equal(word, "-h") || name_equal(word, "--help"))
     {
-        uart_puts("usage: display [status|terminal|gui|serial|resetstats]\r\n"
+        uart_puts("usage: display [status|terminal|gui|serial|resetstats|browser]\r\n"
                   "  terminal  text console on the screen     gui     native GUI on the screen (Terminal app = this shell)\r\n"
                   "  serial    nothing on the screen          status  current mode, frame buffer, GUI and input counters\r\n"
                   "  resetstats  zero the slowest frame / longest gap counters of `display status`\r\n"
+                  "  browser     state of the Browser app (page, history, loading);  browser text [n]  the first n laid-out lines;  browser find TEXT  window position of TEXT\r\n"
                   "  also: startgui (= display gui), stopgui (= display terminal), Ctrl+Alt+F1 / Ctrl+Alt+F2\r\n");
+        return;
+    }
+    if (name_equal(word, "browser"))
+    {
+        while (*p == ' ' || *p == '\t') ++p;
+        char buf[1400];
+        if (*p == 't')            /* display browser text [lines]: the text of the page as laid out */
+        {
+            while (*p && *p != ' ' && *p != '\t') ++p;
+            while (*p == ' ' || *p == '\t') ++p;
+            int want = 0;
+            while (*p >= '0' && *p <= '9' && want < 1000) want = want * 10 + (*p++ - '0');
+            if (want <= 0) want = 40;
+            if (want > 400) want = 400;
+            int shown = 0;
+            for (int i = 0; i < want && gui::gui_browser_text_line(i, buf, 400); ++i)
+            {
+                uart_puts("browser line "); put_u((uint64_t)i); uart_puts(": "); uart_puts(buf); uart_puts("\r\n");
+                ++shown;
+            }
+            if (shown == 0) uart_puts("browser: no page\r\n");
+            return;
+        }
+        if (*p == 'f')            /* display browser find TEXT: where on the window the text is (x y), to tap a link */
+        {
+            while (*p && *p != ' ' && *p != '\t') ++p;
+            while (*p == ' ' || *p == '\t') ++p;
+            int x = 0, y = 0;
+            if (*p && gui::gui_browser_find(p, &x, &y))
+            {
+                uart_puts("browser find: "); put_u((uint64_t)x); uart_puts(" "); put_u((uint64_t)(y < 0 ? 0 : y)); uart_puts("\r\n");
+            }
+            else uart_puts("browser find: none\r\n");
+            return;
+        }
+        if (gui::gui_browser_info(buf, (int)sizeof(buf)) == 0) uart_puts("browser: not opened yet\r\n");
+        else { uart_puts("browser: "); uart_puts(buf); uart_puts("\r\n"); }
         return;
     }
     if (name_equal(word, "resetstats"))

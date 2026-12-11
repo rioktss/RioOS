@@ -420,6 +420,25 @@ The kernel platform forwards it to `fb_present_area()`, which cleans the data ca
 (the host walks the rows with the resource stride) and one `RESOURCE_FLUSH` of the same rectangle. A request that arrives while a flush runs (IRQ or another CPU) is merged into the bounding box and sent by the running one. The host window therefore copies, scales and paints
 only the changed part: the 512-wide viewport in the 1024-wide frame buffer used to cost twice the pixels because whole rows were sent. `virtio_gpu_flush_pixels()` counts the pixels sent (`fbinfo`).
 
+## Browser (v1.20.0)
+
+`gui/apps/browser.cpp` is the app; the engine it uses (`gui/web/`, interface `include/web.h`) is portable C++17 with no kernel dependency except `gui::plat_alloc` / `plat_free`, so `tests/web_host_test.cpp` runs it on the host with ASan + UBSan.
+
+- **URL** (`web_url.cpp`): parse (http, https, file, about), resolve a reference against a base (RFC 3986 dot segments, query, fragment), normalise, `url_from_input()` for the address field. No heap use beyond fixed buffers (`URL_MAX` 1024).
+- **HTTP** (`web_http.cpp`): an incremental HTTP/1.1 response parser (status line, headers, `Content-Length`, chunked with extensions and trailers, close-delimited) fed byte by byte or in any slicing, and `fetch()`: request, redirects (8; 301/302/303/307/308), body cap 2 MiB, over a small `Transport` interface
+  (`connect / send / recv / close / cancelled / now / progress`). Only `Content-Encoding: identity` is understood; anything else is an error page, not garbage on the screen.
+- **HTML** (`web_html.cpp`): a **resumable** tokenizer + layout. `doc_feed()` takes bytes as they arrive, `doc_layout(budget)` runs for a time budget and returns, so the app lays a big page out over several frames (6 ms each, measured with `plat_busy_ms()`). The output is a list of **lines of styled runs** (font, link id, margin, quote depth,
+  list markers) in pools with fixed caps (4 MiB of text, 250 000 runs, 120 000 lines, 8 192 links, 1 024 anchors), so a hostile page can only make the document stop growing (`limit_hit`), never exhaust memory. Every pool write reserves first, then writes (an allocation failure leaves the document consistent: `tests/web_host_test.cpp` fails each allocation in turn).
+  `web_chars.cpp` maps characters to what the built-in fonts have (entities, UTF-8, windows-1252).
+- **The network job** (`net/web_job.cpp`, `include/web_job.h`): the kernel `Transport`: DNS (4 s), TCP connect (6 s), TLS 1.3 (`tls_set_verify(1)`, host name check, trust store of `certs`), receive in slices of 250 ms so a stop is seen quickly; idle limit 15 s, total 90 s. States `IDLE / QUEUED / RUNNING / DONE`; cancel of a queued job is immediate, of a running one a flag the transport checks.
+- **Why a deferred job.** Network calls block and pump the GUI (`net_poll_once -> pump_hook_run -> display_idle`), and a GUI frame must not nest inside a GUI frame. The app only calls `plat_web_start()`; the job is queued with `display_defer()` and run by the **shell thread at its idle point** (`display_run_deferred()` in `shell()` when no key is waiting; it refuses
+  to run inside a frame, an IRQ, a mode switch or another job). While it waits for the network the GUI keeps drawing through the pump hooks. The price is that the shell is busy meanwhile. `browser_app_shutdown()` (GUI teardown) abandons a running job.
+- **The app** (`gui/apps/browser.cpp`): `tick()` pumps the job (start when the shell is free, progress chip, result -> document, redirect / refresh handling), feeds the layout, paints the visible lines, handles taps (links, toolbar, address field), keys and history (24 entries with scroll). Fonts: the GUI's own (body 18, bold, headings 22 / 36, mono, small).
+- **Diagnostics:** `display browser`, `display browser text [n]`, `display browser find TEXT` (`gui_browser_info()` etc. in `include/gui/gui.h`); the QEMU tests read the page with them.
+- **Serial driver fix:** `uart_getc()` now takes the keys queued by `uart_poll_job_keys()` before reading the hardware FIFO (before, a key typed during a command left `uart_has_data()` true while `uart_getc()` waited for the next key, and the shell's idle point - where deferred jobs run - was never reached again).
+
+Tests: `tests/web_host_test.cpp`, `tests/gui_host_v120.inc` (with the fake `plat_web_*` in `tests/gui_host_platform.cpp`), `tests/qemu_browser.py`. Details for users: [GUI.md](./GUI.md), *Browser app*.
+
 ## Doom (v1.19.0)
 
 `games/doom/` holds a complete game, and the GUI app `gui/apps/doom.cpp` drives it. Licences are kept apart (engine GPL-2, data BSD 3-clause, RioOS code MIT): `games/doom/NOTICE.md`.

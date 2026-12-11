@@ -70,8 +70,8 @@ static void test_doom_app()
 
     /* the icon is on the home screen and opens the app; the engine does not start before the opening animation is over */
     CHECK(k_icons[ICON_DOOM].app == &app_doom);
-    CHECK_EQ(NUM_GRID_ICONS, 7);
-    CHECK_EQ(DOCK_FIRST, 7);
+    CHECK_EQ(NUM_GRID_ICONS, 8);
+    CHECK_EQ(DOCK_FIRST, 8);
     doom_tap_icon();
     CHECK(launcher_app() == &app_doom);
     frames(100);

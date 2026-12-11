@@ -87,7 +87,7 @@ if [[ "$CLEAN" -eq 1 ]]; then
     rm -f "$HOST_TOOLS"/fd_host_test
     rm -f "$HOST_TOOLS"/process_host_test
     rm -f "$HOST_TOOLS"/scheduler_process_host_test
-    rm -f "$HOST_TOOLS"/input_host_test "$HOST_TOOLS"/gui_host_test "$HOST_TOOLS"/touch_host_test "$HOST_TOOLS"/doom_libc_host_test "$HOST_TOOLS"/doom_rlibc_*.o "$HOST_TOOLS"/doom_libc_host_test.o
+    rm -f "$HOST_TOOLS"/input_host_test "$HOST_TOOLS"/gui_host_test "$HOST_TOOLS"/web_host_test "$HOST_TOOLS"/touch_host_test "$HOST_TOOLS"/doom_libc_host_test "$HOST_TOOLS"/doom_rlibc_*.o "$HOST_TOOLS"/doom_libc_host_test.o
     rm -f "$HOST_TOOLS"/smp_host_test "$HOST_TOOLS"/console_host_test "$HOST_TOOLS"/sha_host_test "$HOST_TOOLS"/tls_host_test
 fi
 
@@ -116,7 +116,7 @@ ASMFLAGS=(
 
 MODULES=(
     uart memory string fs vfs process sched_policy scheduler timer interrupt keyboard
-    commands version shell history env rtc exceptions syscall user mmu virtio_mmio virtio_input virtio_blk storage thread fd tty task futex mapping jobs sha256 script pci nvme ahci filters textutils shellext usb tls crypto x509 trust ssh netserv fat32 random virtio_rng sshkey virtio_dev virtio_gpu virtio_snd ninep
+    commands version shell history env rtc exceptions syscall user mmu virtio_mmio virtio_input virtio_blk storage thread fd tty task futex mapping jobs sha256 script pci nvme ahci filters textutils shellext usb tls crypto x509 trust ssh netserv fat32 random virtio_rng sshkey virtio_dev virtio_gpu virtio_snd ninep web_job
     fb console console_font input fwcfg display_mode
     elf virtio_net netstack page_alloc fault diag security smp
     kernel
@@ -128,7 +128,8 @@ GUI_SOURCES=(
     gui/components/ui gui/components/status_bar gui/components/navigation gui/components/osk
     gui/core/gui gui/core/gui_manager gui/core/gui_event gui/core/gui_state gui/core/platform_kernel gui/core/prefs gui/core/sound
     gui/desktop/home gui/desktop/loading gui/desktop/lockscreen gui/desktop/notification gui/desktop/launcher gui/desktop/ringer
-    gui/apps/placeholder gui/apps/settings gui/apps/phone gui/apps/messages gui/apps/clock gui/apps/terminal gui/apps/files gui/apps/doom
+    gui/apps/placeholder gui/apps/settings gui/apps/phone gui/apps/messages gui/apps/clock gui/apps/terminal gui/apps/files gui/apps/doom gui/apps/browser
+    gui/web/web_url gui/web/web_http gui/web/web_html gui/web/web_chars
 )
 
 # Doom (games/doom): the engine (doomgeneric, GPL-2, third party C: compiled without warnings-as-errors) and our small C library and
@@ -353,7 +354,7 @@ step "6/9" "Linking"
     build/commands.o build/version.o build/shell.o build/history.o build/env.o build/rtc.o build/exceptions.o build/syscall.o build/user.o build/mmu.o \
     build/virtio_mmio.o build/virtio_input.o build/virtio_blk.o build/storage.o build/elf.o build/virtio_net.o \
     build/netstack.o build/page_alloc.o build/fault.o build/diag.o build/security.o \
-    build/fb.o build/console.o build/console_font.o build/thread.o build/fd.o build/tty.o build/smp.o build/task.o build/futex.o build/mapping.o build/jobs.o build/sha256.o build/script.o build/pci.o build/nvme.o build/ahci.o build/filters.o build/textutils.o build/shellext.o build/usb.o build/tls.o build/crypto.o build/x509.o build/trust.o build/ssh.o build/netserv.o build/fat32.o build/random.o build/virtio_rng.o build/sshkey.o build/virtio_dev.o build/virtio_gpu.o build/virtio_snd.o build/ninep.o \
+    build/fb.o build/console.o build/console_font.o build/thread.o build/fd.o build/tty.o build/smp.o build/task.o build/futex.o build/mapping.o build/jobs.o build/sha256.o build/script.o build/pci.o build/nvme.o build/ahci.o build/filters.o build/textutils.o build/shellext.o build/usb.o build/tls.o build/crypto.o build/x509.o build/trust.o build/ssh.o build/netserv.o build/fat32.o build/random.o build/virtio_rng.o build/sshkey.o build/virtio_dev.o build/virtio_gpu.o build/virtio_snd.o build/ninep.o build/web_job.o \
     build/input.o build/fwcfg.o build/display_mode.o "${GUI_OBJS[@]}" "${DOOM_OBJS[@]}" \
     -o build/kernel.elf
 
@@ -504,8 +505,11 @@ if ! doom_libc_test_build -fsanitize=address,undefined -fno-sanitize-recover=und
 fi
 "$HOST_TOOLS/doom_libc_host_test" > /dev/null
 bash tests/run_scripts_test.sh > /dev/null
+host_san_build "$HOST_TOOLS/web_host_test" -Wall -Wextra -Werror -pedantic -DHOST_TEST -iquote include \
+    tests/web_host_test.cpp gui/web/web_url.cpp gui/web/web_http.cpp gui/web/web_html.cpp gui/web/web_chars.cpp
+"$HOST_TOOLS/web_host_test" > /dev/null
 GUI_HOST_SRC=()
-for f in gui/graphics/*.cpp gui/components/*.cpp gui/core/*.cpp gui/desktop/*.cpp gui/apps/*.cpp; do
+for f in gui/graphics/*.cpp gui/components/*.cpp gui/core/*.cpp gui/desktop/*.cpp gui/apps/*.cpp gui/web/*.cpp; do
     [[ "$f" == */platform_kernel.cpp ]] || GUI_HOST_SRC+=("$f")
 done
 host_san_build "$HOST_TOOLS/gui_host_test" -Wall -Wextra -DHOST_TEST -iquote include -Itests \

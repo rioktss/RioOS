@@ -51,6 +51,7 @@ void teardown()
 {
     prefs_flush();                      /* the settings reach the disk before anything is freed */
     doom_app_shutdown();
+    browser_app_shutdown();
     ringer_reset();
     sound_shutdown();
     comp_shutdown();

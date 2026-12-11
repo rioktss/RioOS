@@ -65,6 +65,10 @@ int prefs_fail;
 unsigned prefs_write_calls, prefs_read_calls;
 int tz_set = 420;
 unsigned tz_set_calls;
+int web_ready = 1, web_queue_ms = 100, web_run_ms = 300, web_hold, web_busy, web_start_rc;
+unsigned web_starts, web_cancels, web_releases, web_abandons;
+char web_last_url[1100];
+char web_urls[16][1100];
 int audio_present;
 int doom_state, doom_start_rc, doom_end_after, doom_menu, doom_level, doom_builtin, doom_step_ret, doom_key_n, kbd_present;
 char doom_message[200];
@@ -164,6 +168,7 @@ int doom_key_up_count(int key)
 void reset()
 {
     now_ms = 1000;
+    web_reset();
     doom_reset();
     present_calls = 0;
     present_rows = 0;
@@ -239,6 +244,13 @@ void plat_free(void* p)
 }
 
 uint32_t plat_millis() { return host::now_ms; }
+
+/* the work clock runs a millisecond per 32 readings, so that time slicing is visible although the fake clock only moves between frames */
+uint32_t plat_busy_ms()
+{
+    static unsigned long long reads;
+    return host::now_ms + (uint32_t)(++reads >> 5);
+}
 
 uint32_t plat_random()
 {
@@ -319,7 +331,7 @@ void plat_term_resize(int cols, int rows)
 void plat_sysinfo(PlatSysInfo* info)
 {
     memset(info, 0, sizeof(*info));
-    strcpy(info->kernel, "MyKernel 1.19.0 aarch64");
+    strcpy(info->kernel, "MyKernel 1.20.0 aarch64");
     strcpy(info->cpu, "cortex-a72");
     strcpy(info->gpu, "virtio-gpu 1024x768");
     strcpy(info->net, "virtio-net");
@@ -925,5 +937,245 @@ int plat_keys_poll(uint8_t held[32], uint8_t pressed[32])
 }
 
 void plat_request_terminal_mode() { host::terminal_requested = 1; }
+
+}   // namespace gui
+
+/* ---- the fake web (plat_web_*) ------------------------------------------------------------------------------------------------------ */
+namespace gui
+{
+namespace host
+{
+namespace
+{
+struct WebRule
+{
+    char url[1100];
+    int status, error;
+    char ctype[64], charset[24], message[96], final_url[1100];
+    char* body;
+    int len;
+};
+const int MAX_RULES = 40;
+WebRule g_rules[MAX_RULES];
+int g_nrules;
+int g_state;                       /* PW_* */
+uint32_t g_t0, g_cancel_t;
+int g_cancelled, g_abandoned, g_rule;
+web::FetchResult g_result;
+}
+
+static void copy_str(char* dst, int cap, const char* src)
+{
+    int n = 0;
+    while (src && src[n] && n < cap - 1)
+    {
+        dst[n] = src[n];
+        ++n;
+    }
+    dst[n] = 0;
+}
+
+static void web_drop_result()
+{
+    web::fetch_result_free(&g_result);
+    g_result = web::FetchResult();
+}
+
+void web_reset()
+{
+    for (int i = 0; i < g_nrules; ++i) free(g_rules[i].body);
+    g_nrules = 0;
+    memset(g_rules, 0, sizeof(g_rules));
+    web_drop_result();
+    g_state = PW_IDLE;
+    g_cancelled = g_abandoned = 0;
+    g_rule = -1;
+    web_ready = 1;
+    web_queue_ms = 100;
+    web_run_ms = 300;
+    web_hold = web_busy = web_start_rc = 0;
+    web_starts = web_cancels = web_releases = web_abandons = 0;
+    web_last_url[0] = 0;
+    memset(web_urls, 0, sizeof(web_urls));
+}
+
+static WebRule* web_slot(const char* url)
+{
+    for (int i = 0; i < g_nrules; ++i)
+        if (!strcmp(g_rules[i].url, url)) return &g_rules[i];
+    if (g_nrules >= MAX_RULES) return 0;
+    return &g_rules[g_nrules++];
+}
+
+void web_page_bytes(const char* url, int status, const char* ctype, const void* body, int len)
+{
+    WebRule* r = web_slot(url);
+    if (!r) return;
+    free(r->body);
+    memset(r, 0, sizeof(*r));
+    copy_str(r->url, (int)sizeof(r->url), url);
+    copy_str(r->ctype, (int)sizeof(r->ctype), ctype);
+    r->status = status;
+    r->body = (char*)malloc((size_t)len + 1);
+    memcpy(r->body, body, (size_t)len);
+    r->body[len] = 0;
+    r->len = len;
+}
+
+void web_page(const char* url, int status, const char* ctype, const char* body, int error, const char* message, const char* final_url, const char* charset)
+{
+    web_page_bytes(url, status, ctype, body, (int)strlen(body));
+    WebRule* r = web_slot(url);
+    r->error = error;
+    copy_str(r->message, (int)sizeof(r->message), message);
+    copy_str(r->final_url, (int)sizeof(r->final_url), final_url ? final_url : "");
+    copy_str(r->charset, (int)sizeof(r->charset), charset);
+}
+
+static void web_finish()
+{
+    web_drop_result();
+    web::FetchResult& r = g_result;
+    if (g_cancelled)
+    {
+        r.error = web::E_CANCEL;
+        copy_str(r.message, (int)sizeof(r.message), "dihentikan");
+    }
+    else if (g_rule < 0)
+    {
+        r.error = web::E_RESOLVE;
+        copy_str(r.message, (int)sizeof(r.message), "nama tidak ditemukan");
+    }
+    else
+    {
+        const WebRule& w = g_rules[g_rule];
+        r.error = w.error;
+        copy_str(r.message, (int)sizeof(r.message), w.message);
+        r.status = w.status;
+        copy_str(r.url, (int)sizeof(r.url), w.final_url[0] ? w.final_url : w.url);
+        copy_str(r.ctype, (int)sizeof(r.ctype), w.ctype);
+        copy_str(r.charset, (int)sizeof(r.charset), w.charset);
+        if (w.len > 0)
+        {
+            r.body = (uint8_t*)plat_alloc((unsigned long)w.len + 1);
+            if (r.body)
+            {
+                memcpy(r.body, w.body, (size_t)w.len);
+                r.body_len = w.len;
+            }
+            else
+            {
+                r.error = web::E_NOMEM;
+                copy_str(r.message, (int)sizeof(r.message), "memori habis");
+            }
+        }
+    }
+    g_state = PW_DONE;
+    if (g_abandoned)
+    {
+        web_drop_result();
+        g_state = PW_IDLE;
+    }
+}
+
+static void web_advance()
+{
+    if (g_state == PW_QUEUED && (int32_t)(now_ms - g_t0) >= web_queue_ms) g_state = PW_RUNNING;
+    if (g_state == PW_RUNNING)
+    {
+        if (g_cancelled)
+        {
+            if ((int32_t)(now_ms - g_cancel_t) >= 250) web_finish();
+        }
+        else if (!web_hold && (int32_t)(now_ms - g_t0) >= web_queue_ms + web_run_ms) web_finish();
+    }
+}
+}
+}
+
+namespace gui
+{
+int plat_web_ready() { return host::web_ready; }
+
+int plat_web_start(const char* url)
+{
+    if (host::g_state != PW_IDLE) return -1;
+    if (host::web_busy > 0)
+    {
+        --host::web_busy;
+        return -1;
+    }
+    if (host::web_start_rc) return host::web_start_rc;
+    if (host::web_starts < 16) host::copy_str(host::web_urls[host::web_starts], (int)sizeof(host::web_urls[0]), url);
+    ++host::web_starts;
+    host::copy_str(host::web_last_url, (int)sizeof(host::web_last_url), url);
+    host::g_state = PW_QUEUED;
+    host::g_t0 = host::now_ms;
+    host::g_cancelled = host::g_abandoned = 0;
+    host::g_rule = -1;
+    for (int i = 0; i < host::g_nrules; ++i)
+        if (!strcmp(host::g_rules[i].url, url)) host::g_rule = i;
+    return 0;
+}
+
+void plat_web_cancel()
+{
+    ++host::web_cancels;
+    if (host::g_state == PW_QUEUED) host::g_state = PW_IDLE;
+    else if (host::g_state == PW_RUNNING && !host::g_cancelled)
+    {
+        host::g_cancelled = 1;
+        host::g_cancel_t = host::now_ms;
+    }
+}
+
+int plat_web_state()
+{
+    host::web_advance();
+    return host::g_state;
+}
+
+void plat_web_progress(int* phase, long long* bytes)
+{
+    *phase = web::PH_IDLE;
+    *bytes = 0;
+    if (host::g_state != PW_RUNNING) return;
+    int el = (int)(host::now_ms - host::g_t0) - host::web_queue_ms;
+    int run = host::web_run_ms > 0 ? host::web_run_ms : 1;
+    int step = el * 6 / run;
+    static const int ph[7] = {web::PH_RESOLVE, web::PH_CONNECT, web::PH_TLS, web::PH_SEND, web::PH_WAIT, web::PH_BODY, web::PH_BODY};
+    *phase = ph[step < 0 ? 0 : (step > 6 ? 6 : step)];
+    if (*phase == web::PH_BODY && host::g_rule >= 0) *bytes = host::g_rules[host::g_rule].len / 2;
+}
+
+const web::FetchResult* plat_web_result()
+{
+    host::web_advance();
+    return host::g_state == PW_DONE ? &host::g_result : 0;
+}
+
+void plat_web_release()
+{
+    if (host::g_state != PW_DONE) return;
+    host::web_drop_result();
+    host::g_state = PW_IDLE;
+    ++host::web_releases;
+}
+
+void plat_web_abandon()
+{
+    ++host::web_abandons;
+    if (host::g_state == PW_QUEUED) host::g_state = PW_IDLE;
+    else if (host::g_state == PW_RUNNING)
+    {
+        host::g_abandoned = 1;
+        if (!host::g_cancelled)
+        {
+            host::g_cancelled = 1;
+            host::g_cancel_t = host::now_ms;
+        }
+    }
+    else if (host::g_state == PW_DONE) plat_web_release();
+}
 
 }   // namespace gui

@@ -55,9 +55,9 @@ enum Screen
 };
 
 /* ---- the home screen icons ------------------------------------------------------------------------------------------ */
-#define NUM_ICONS 11         /* grid: 4 + Terminal + Files + Doom, dock: 4 */
-#define NUM_GRID_ICONS 7
-#define DOCK_FIRST 7
+#define NUM_ICONS 12         /* grid: 4 + Terminal + Files + Doom + Browser, dock: 4 */
+#define NUM_GRID_ICONS 8
+#define DOCK_FIRST 8
 
 struct IconDef
 {
@@ -176,6 +176,7 @@ void prefs_apply();                                          /* push dark mode, 
 void prefs_changed(uint32_t now);                            /* something changed: the file is rewritten a moment later */
 void prefs_tick(uint32_t now);
 void doom_app_shutdown();                                    /* gui_stop: end a Doom game that was left running (gui/apps/doom.cpp) */
+void browser_app_shutdown();                                 /* gui_stop: drop the page and cancel a fetch (gui/apps/browser.cpp) */
 void prefs_flush();                                          /* write now when something is pending (gui_stop) */
 unsigned prefs_writes();                                     /* tests: files written / write attempts that failed */
 unsigned prefs_write_failures();
@@ -313,6 +314,20 @@ struct FilesTestInfo
 };
 void files_test_info(FilesTestInfo* out);
 int files_test_row(int k, char* name, int cap, int* type);   /* visible row k: 1 when it exists */
+/* tests: what the Browser shows (gui/apps/browser.cpp) */
+struct BrowserTestInfo
+{
+    char url[1024];
+    char title[96];
+    char toast[72];
+    char field[160];
+    char status[64];
+    int loading, layout, hist_n, hist_i, scroll, scroll_max, lines, links, height;
+    int editing, sel_all, toast_on, job_owned, want, progress, refresh_pending, done, limit_hit;
+};
+void browser_test_info(BrowserTestInfo* out);
+int browser_test_line(int i, char* out, int cap);            /* text of layout line i: 1 when it exists */
+int browser_test_find(const char* text, int* x, int* y);     /* window position (px) of the first run holding the text; 1 when found */
 int settings_test_page();                                    /* the open Settings page (-1 = the list); it is kept while the app is closed */
 Rect cc_rect(int p_q16);                               /* visible part of the control centre */
 int cc_height_q6();

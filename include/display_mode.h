@@ -64,6 +64,13 @@ const char* display_error();
    requested switches and runs one GUI frame. Does nothing on other threads and in serial-only mode. */
 void display_idle();
 
+/* Work that must not run inside a GUI frame (it blocks and pumps the GUI while it waits, e.g. a page fetch of the Browser app).
+   display_defer() queues fn (queued twice, it runs once); the shell runs the queue from display_run_deferred() at its prompt, where no
+   GUI frame and no other network operation is in progress. -1 when the queue is full. Jobs run on the shell thread only. */
+typedef void (*display_job_fn)();
+int display_defer(display_job_fn fn);
+void display_run_deferred();
+
 /* the same step for loops that are not idle waits (a long listing, network polls): runs through pump_hook_run() (idle_hook.h) */
 void display_pump();
 

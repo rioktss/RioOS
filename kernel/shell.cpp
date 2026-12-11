@@ -23,6 +23,7 @@
  */
 
 #include "env.h"
+#include "display_mode.h"
 #include "shell.h"
 #include "keyboard.h"
 #include "commands.h"
@@ -285,7 +286,7 @@ void shell()
             char c = 0;
             if (uart_has_data()) c = uart_getc();
             else if (keyboard_has_data()) c = keyboard_getc();
-            else { console_flush(); interrupt_idle(); continue; }
+            else { display_run_deferred(); console_flush(); interrupt_idle(); continue; }
 
             /* QEMU-window arrow keys arrive as single bytes (VirtIO / PS/2);
                serial terminals send ESC [ A / ESC [ B. Normalise both. */

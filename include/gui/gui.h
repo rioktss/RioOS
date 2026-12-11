@@ -121,6 +121,7 @@ extern const App app_settings;
 extern const App app_terminal;
 extern const App app_files;
 extern const App app_doom;
+extern const App app_browser;
 extern const App app_placeholder_calc;
 extern const App app_placeholder_music;
 extern const App app_placeholder_gallery;
@@ -144,6 +145,11 @@ void gui_input_key(int key);
 /* hotkeys / gesture-less testing helpers */
 void gui_lock();                                             /* like double tap on the home screen */
 int gui_screen_state();                                      /* 0 loading, 1 lock, 2 home, 3 app opening, 4 app open, 5 app closing */
+/* One line of text about the Browser app (page, history, loading state) for `display browser`; returns its length, 0 when the
+   app has not been opened yet. */
+int gui_browser_info(char* out, int cap);
+int gui_browser_text_line(int i, char* out, int cap);        /* text of layout line i of the open page (`display browser text`); 0 past the end */
+int gui_browser_find(const char* text, int* x, int* y);   /* window position (px) of the first text run holding `text`, 1 when found (`display browser find`) */
 
 }   /* namespace gui */
 

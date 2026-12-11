@@ -41,6 +41,7 @@ const IconDef k_icons[NUM_ICONS] = {
     {-1, 0x1C1C1Eu, ">_", &app_terminal, "Terminal", 0},
     {-1, 0x1A73E8u, 0, &app_files, "Files", I_FOLDER_32 + 1},
     {-1, 0x8E1B14u, "DOOM", &app_doom, "Doom", 0},
+    {-1, 0x00897Bu, "www", &app_browser, "Browser", 0},
     {IMG_APP_PHONE, 0, 0, &app_phone, "Phone", 0},
     {IMG_APP_MESSAGES, 0, 0, &app_messages, "Messages", 0},
     {IMG_APP_CLOCK, 0, 0, &app_clock, "clock", 0},

@@ -226,6 +226,16 @@ Not implemented: secondary CPU release, per-CPU stacks/state, interrupt routing 
 - Tests: host tests (75620 checks, ASan + UBSan), `tests/qemu_gui_v117.py` on the real kernel, chained into `qemu_regression.py`. See [GUI.md](./GUI.md) and `tests/TEST_MATRIX.md`, Round 15.
 - Not done: Wi-Fi / Bluetooth / mobile data / battery as real devices (QEMU `virt` has none), a real backlight, edit or delete of alarms, per-app volume, alarms while GUI mode is off (`terminal`, `serial`), a Settings page for the sound card (rate, device), light theme for the home and lock screens.
 
+## Browser (v1.20.0)
+
+- **Done:** a **Browser** app in the GUI (eighth icon): URL parser, an HTTP/1.1 client (chunked, close-delimited bodies, 8 redirects, meta refresh), HTTPS over the kernel's TLS 1.3 with certificate and host name checks, an HTML reader that lays a page out as styled text
+  (headings, paragraphs, lists, quotes, code, simple tables, rules, links, anchors, image alt text; UTF-8 and windows-1252), `file:///` folders and files, `about:` pages, history of 24 pages with scroll positions, stop / reload, address field with search (DuckDuckGo Lite), error pages in Indonesian.
+  Loading is a **deferred job** that the shell runs at its idle point while the GUI keeps drawing; the layout is time-sliced (6 ms per frame). The engine is portable (`gui/web/`, `include/web.h`) and tested on the host.
+  Also fixed: `uart_getc()` hung the shell's idle loop after a key was typed while a command ran (the key was queued but never read).
+- Tests: `tests/web_host_test.cpp` (the engine, 24203 checks, ASan + UBSan), `tests/gui_host_v120.inc` (the app against a fake web), `tests/qemu_browser.py` (the real kernel on a TAP network against local HTTP / HTTPS servers), chained into `qemu_regression.py`. See `tests/TEST_MATRIX.md`, Round 19.
+- Not done: **CSS** (colours, fonts, layout), **JavaScript**, **images**, **forms** and POST (no login), **cookies**, **gzip / deflate** (needs an inflate), **TLS 1.2** (many servers still need it), tabs, bookmarks, downloads, find in page, text selection / copy, a proxy,
+  loading in the background without holding the serial console (a kernel thread for the job), a trial on the real internet and on a phone screen. A real browser (a JavaScript engine and a CSS layout) is a project of its own.
+
 ## Doom (v1.19.0)
 
 - **Done:** a Doom app in the GUI: the doomgeneric engine (GPL-2) runs inside the kernel as a cooperative task (one game tic per GUI frame, `.doom_state` snapshot so it can be left and entered again, exit() / I_Error() by `rio_longjmp`), with its own small C library

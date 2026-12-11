@@ -338,7 +338,7 @@ def session_modes():
         out = g.type("help system", 1.5)
         ok("help system lists display", "display [terminal|gui|serial]" in out, out[-200:])
         out = g.type("version", 1.0)
-        ok("version 1.19.0", "1.19.0" in out)
+        ok("version 1.20.0", "1.20.0" in out)
         # many switches in a row: no leak / crash
         for _ in range(4):
             g.type("startgui", 2.0); g.type("stopgui", 1.5)

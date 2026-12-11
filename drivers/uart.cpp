@@ -181,16 +181,6 @@ void uart_puts(const char* s)
     }
 }
 
-char uart_getc()
-{
-    while ((*UART_FR) & (1U << 4))
-    {
-    }
-
-    interrupt_idle_hold(30);
-    return (char)(*UART_DR & 0xFF);
-}
-
 /* Bytes pulled off the UART by the job-control poller but not consumed by it. */
 static uint8_t rx_ring[256];
 static unsigned rx_head = 0, rx_tail = 0;
@@ -209,6 +199,18 @@ int uart_try_getc()
     random_add_event();
     interrupt_idle_hold(30);        /* more bytes of a paste may follow: keep polling (see interrupt_idle_hold) */
     return (int)(*UART_DR & 0xFFU);
+}
+
+/* Blocking read: first what the job-control poller queued, then the hardware FIFO. (It used to read the FIFO only: after a key was
+   typed while a command or a deferred job ran, uart_has_data() stayed true because of the queued byte but uart_getc() waited in the
+   FIFO for the next real key, so the shell never reached its idle point again: GUI jobs such as page loads did not start.) */
+char uart_getc()
+{
+    int c;
+    while ((c = uart_try_getc()) < 0)
+    {
+    }
+    return (char)c;
 }
 
 /* Drain the hardware FIFO: bytes for which filter() returns non-zero (Ctrl-C /
