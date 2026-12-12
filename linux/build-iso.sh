@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build build/rioos.iso: the UEFI loader (boot/uefi/loader.c -> EFI/BOOT/BOOTAA64.EFI) + build/kernel.elf + storage/disk.img in one
 # El Torito UEFI CD image. Needs clang + lld (lld-link) + python3 only; run `bash linux/build.sh` first (kernel.elf, disk.img).
-#   bash linux/build-iso.sh [-o path/to/rioos.iso]
+#   bash linux/build-iso.sh [-o path/to/rioos.iso]      (LOADER_WERROR=1: warnings of the loader are errors, as in the development builds)
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR/.."
@@ -35,7 +35,7 @@ done
 
 mkdir -p build/uefi "$(dirname "$OUT")"
 "$CLANG" --target=aarch64-unknown-windows -ffreestanding -fno-stack-protector -mno-stack-arg-probe -fshort-wchar -fno-builtin \
-    -mgeneral-regs-only -O2 -Wall -Wextra -Werror -c boot/uefi/loader.c -o build/uefi/loader.o
+    -mgeneral-regs-only -O2 -Wall -Wextra ${LOADER_WERROR:+-Werror} -c boot/uefi/loader.c -o build/uefi/loader.o
 "$LLD_LINK" -subsystem:efi_application -entry:efi_main -nodefaultlib -machine:arm64 -brepro \
     -out:build/uefi/BOOTAA64.EFI build/uefi/loader.o
 "$PYTHON" tools/mkiso.py -o "$OUT" --loader build/uefi/BOOTAA64.EFI --kernel build/kernel.elf --disk storage/disk.img

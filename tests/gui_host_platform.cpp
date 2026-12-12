@@ -331,7 +331,7 @@ void plat_term_resize(int cols, int rows)
 void plat_sysinfo(PlatSysInfo* info)
 {
     memset(info, 0, sizeof(*info));
-    strcpy(info->kernel, "MyKernel 1.21.0 aarch64");
+    strcpy(info->kernel, "MyKernel 1.21.1 aarch64");
     strcpy(info->cpu, "cortex-a72");
     strcpy(info->gpu, "virtio-gpu 1024x768");
     strcpy(info->net, "virtio-net");

@@ -2022,20 +2022,8 @@ const char *M_GetStrVariable(char *name)
     return *((const char **) variable->location);
 }
 
-float M_GetFloatVariable(char *name)
-{
-    default_t *variable;
-
-    variable = GetDefaultForName(name);
-
-    if (variable == NULL || !variable->bound
-     || variable->type != DEFAULT_FLOAT)
-    {
-        return 0;
-    }
-
-    return 0; /* RIOOS: no floating point in the kernel */
-}
+/* RIOOS: M_GetFloatVariable() removed - nothing calls it, it always returned 0, and a float in a function signature is rejected by
+   newer clang releases under -mgeneral-regs-only (the kernel uses no floating point). */
 
 // Get the path to the default configuration dir to use, if NULL
 // is passed to M_SetConfigDir.
