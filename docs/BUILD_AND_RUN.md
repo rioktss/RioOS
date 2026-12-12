@@ -204,6 +204,45 @@ In **Termux:X11** open its preferences, *Input*, touchscreen input mode: **Simul
 - `RIOOS_GL=1` (GTK or SDL): draw the window with OpenGL, so the host GPU scales and shows the picture. Experimental: it needs a QEMU built with OpenGL support and a working GL driver (QEMU stops with `OpenGL support is disabled` otherwise: start again without it).
 - **Not possible:** a real 3D / GPU acceleration of RioOS itself (virgl needs a 3D driver in the guest; RioOS draws with its own software renderer, which costs 0.3 ms of host CPU per frame here). The guest cannot use the phone's GPU; the host-side options above are what helps.
 
+## 9b. Boot from rioos.iso (1.21.0)
+
+`rioos.iso` is the kernel **and** its disk image in one file. QEMU boots it with nothing else: no `-kernel`, no disk image.
+
+```bash
+bash linux/build.sh            # build/kernel.elf + storage/disk.img (as always)
+bash linux/build-iso.sh        # -> build/rioos.iso   (needs clang, lld-link and python3 only)
+bash linux/run-iso.sh          # serial console;  RIOOS_GUI=1 bash linux/run-iso.sh  for the GUI window
+```
+
+or, without the script (this is the whole command; the firmware file is the only extra, UEFI needs one):
+
+```bash
+qemu-system-aarch64 -M virt,gic-version=2,virtualization=on -cpu cortex-a72 -m 256M -nographic \
+  -bios /usr/share/qemu-efi-aarch64/QEMU_EFI.fd \
+  -drive if=none,id=cd0,media=cdrom,format=raw,readonly=on,file=build/rioos.iso \
+  -device virtio-scsi-pci -device scsi-cd,drive=cd0 -device virtio-rng-device
+```
+
+Firmware: Debian / Ubuntu `qemu-efi-aarch64` (`/usr/share/qemu-efi-aarch64/QEMU_EFI.fd`), Arch `edk2-aarch64`, QEMU's own `share/qemu/edk2-aarch64-code.fd`; `RIOOS_FW=<file>` picks one for `run-iso.sh` (it also looks in the usual places). Keep `virtualization=on` and `-m 256M`: the kernel talks PSCI over `smc` and is built for 256 MiB, as with `-kernel`.
+The CD must be a **SCSI / USB CD**, not a virtio-blk disk: a virtio-blk disk is what the kernel would try to use as its root disk.
+
+**What is inside.** `rioos.iso` is an ISO 9660 image with one El Torito UEFI boot entry. The boot image is a FAT16 volume with `EFI/BOOT/BOOTAA64.EFI` (the loader, `boot/uefi/loader.c`), `RIOOS/KERNEL.ELF` (= `build/kernel.elf`) and `RIOOS/DISK.IMG` (= `storage/disk.img`). `tools/mkiso.py` writes it (standard library only, reproducible: the same inputs give the same bytes), so neither xorriso nor mtools is needed.
+
+**What happens at boot.** The firmware finds `BOOTAA64.EFI` on the CD and starts it. The loader reads `KERNEL.ELF` and `DISK.IMG` into free memory, leaves the firmware (`ExitBootServices`), copies the kernel segments to their link address (`0x40100000`), puts a boot-info block, a copy of the device tree and the disk image right behind the kernel image (`include/bootinfo.h`), switches the caches and the MMU off and jumps to the kernel with `x0` = device tree, `x1` = `"RIOSBOOT"`, `x2` = the boot-info block. The kernel moves the start of its heap behind that block and uses the disk image as the **RAM-disk root device** (`drivers/storage.cpp`, backend 4). A `-kernel` start is unchanged (it leaves `x1` = 0).
+
+**A live session.** The root file system is a copy in RAM: everything you change is lost at power-off (`mount` says `live (RAM disk from rioos.iso ...)`). To keep data, attach a disk that already holds a RioOS file system, e.g. a copy of `storage/disk.img`:
+
+```bash
+cp storage/disk.img mydisk.img
+RIOOS_DISK=mydisk.img bash linux/run-iso.sh        # mydisk.img becomes "/" and keeps your changes
+```
+
+A virtio-blk disk with a RioOS file system wins over the RAM disk; a blank image is ignored (the RAM disk is used and the blank disk stays untouched).
+
+**GitHub Actions and the release.** `.github/workflows/ci.yml` does a clean build with all host tests, builds `rioos.iso`, boots it in QEMU (`tests/iso_smoke.py`, the job fails if it does not reach the shell) and keeps it as a workflow artifact. It then publishes `rioos.iso` and `rioos.iso.sha256` as release assets: a push of a tag `v*` creates the release `<tag>`; a push to the default branch replaces the rolling pre-release `latest`. Pull requests and other branches only build and test. The release job needs the repository setting *Actions > General > Workflow permissions* to allow the job's `contents: write` (the default for personal repositories; organisations may restrict it).
+
+Limits (1.21.0): AArch64 / QEMU `virt` only (the kernel's devices are QEMU's); the image is **not** a hybrid disk image (it boots as a CD, not from a USB stick written with `dd`); the RAM disk and the kernel must fit the 256 MiB the kernel is built for; the loader was tested with EDK II on QEMU TCG (caches are not modelled there, so the cache maintenance before the jump is untested on real hardware).
+
 ## 10. Build outputs
 
 After a successful build, the important generated files are:
@@ -214,6 +253,8 @@ build/user_init.elf
 build/nano.elf
 build/calc.elf
 storage/disk.img
+build/rioos.iso            (bash linux/build-iso.sh, 1.21.0: UEFI loader + kernel + disk image)
+build/uefi/BOOTAA64.EFI    (the loader inside it)
 ```
 
 Not every optional userspace artifact is guaranteed to exist in every future revision; consult `linux/build.sh` for the current build flow.
@@ -326,6 +367,10 @@ Run the build first:
 ```bash
 ./linux/build.sh
 ```
+
+### `rioos.iso` does not boot / `no UEFI firmware`
+
+`bash linux/run-iso.sh` needs a UEFI firmware file for AArch64 (`qemu-efi-aarch64`, `edk2-aarch64`, or QEMU's `edk2-aarch64-code.fd`; `RIOOS_FW=<file>`). The firmware prints a lot before the loader ("RioOS UEFI loader") appears - give it a few seconds. If the loader says `kernel window is not free` or `... is not in the firmware memory map`, the machine has less than 256 MiB of RAM at `0x40000000` (use `-m 256M` on `-M virt`). Without `virtualization=on` the kernel stops with an exception in `smp_boot_secondaries` (this is also true for `-kernel`).
 
 ### `storage/disk.img not found`
 

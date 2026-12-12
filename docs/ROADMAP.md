@@ -226,6 +226,12 @@ Not implemented: secondary CPU release, per-CPU stacks/state, interrupt routing 
 - Tests: host tests (75620 checks, ASan + UBSan), `tests/qemu_gui_v117.py` on the real kernel, chained into `qemu_regression.py`. See [GUI.md](./GUI.md) and `tests/TEST_MATRIX.md`, Round 15.
 - Not done: Wi-Fi / Bluetooth / mobile data / battery as real devices (QEMU `virt` has none), a real backlight, edit or delete of alarms, per-app volume, alarms while GUI mode is off (`terminal`, `serial`), a Settings page for the sound card (rate, device), light theme for the home and lock screens.
 
+## rioos.iso (v1.21.0)
+
+- **Done:** `build/rioos.iso`: `build/kernel.elf` + `storage/disk.img` + a small UEFI loader in one El Torito CD image that boots in QEMU `virt` with UEFI firmware and nothing else attached (`linux/build-iso.sh`, `linux/run-iso.sh`, `tools/mkiso.py`, `boot/uefi/`); a **RAM-disk root backend** in the kernel (a live session; an attached formatted disk takes over and persists); `.github/workflows/ci.yml` builds and boots the image and **publishes it as a GitHub release asset** (rolling `latest` on the default branch, `<tag>` on tags `v*`).
+- Tests: `tests/qemu_iso.py` (37 checks), `tests/iso_smoke.py` (the CI gate), chained into `tests/qemu_regression.py`.
+- Not done: **real hardware** (only QEMU TCG with EDK II was tried), an image that can also be written to a USB stick (hybrid GPT), a **persistent** ISO session (an overlay on an attached disk), booting at EL1 (the kernel's PSCI-over-`smc` needs `virtualization=on`), memory sizes other than 256 MiB, Secure Boot, other firmware than EDK II (U-Boot EFI, Apple, ...).
+
 ## Browser (v1.20.0)
 
 - **Done:** a **Browser** app in the GUI (eighth icon): URL parser, an HTTP/1.1 client (chunked, close-delimited bodies, 8 redirects, meta refresh), HTTPS over the kernel's TLS 1.3 with certificate and host name checks, an HTML reader that lays a page out as styled text

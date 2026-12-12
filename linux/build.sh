@@ -116,7 +116,7 @@ ASMFLAGS=(
 
 MODULES=(
     uart memory string fs vfs process sched_policy scheduler timer interrupt keyboard
-    commands version shell history env rtc exceptions syscall user mmu virtio_mmio virtio_input virtio_blk storage thread fd tty task futex mapping jobs sha256 script pci nvme ahci filters textutils shellext usb tls crypto x509 trust ssh netserv fat32 random virtio_rng sshkey virtio_dev virtio_gpu virtio_snd ninep web_job
+    commands version shell history env rtc exceptions syscall user mmu virtio_mmio virtio_input virtio_blk storage thread fd tty task futex mapping jobs sha256 script pci nvme ahci filters textutils shellext usb tls crypto x509 trust ssh netserv fat32 random virtio_rng sshkey virtio_dev virtio_gpu virtio_snd ninep web_job bootinfo
     fb console console_font input fwcfg display_mode
     elf virtio_net netstack page_alloc fault diag security smp
     kernel
@@ -354,7 +354,7 @@ step "6/9" "Linking"
     build/commands.o build/version.o build/shell.o build/history.o build/env.o build/rtc.o build/exceptions.o build/syscall.o build/user.o build/mmu.o \
     build/virtio_mmio.o build/virtio_input.o build/virtio_blk.o build/storage.o build/elf.o build/virtio_net.o \
     build/netstack.o build/page_alloc.o build/fault.o build/diag.o build/security.o \
-    build/fb.o build/console.o build/console_font.o build/thread.o build/fd.o build/tty.o build/smp.o build/task.o build/futex.o build/mapping.o build/jobs.o build/sha256.o build/script.o build/pci.o build/nvme.o build/ahci.o build/filters.o build/textutils.o build/shellext.o build/usb.o build/tls.o build/crypto.o build/x509.o build/trust.o build/ssh.o build/netserv.o build/fat32.o build/random.o build/virtio_rng.o build/sshkey.o build/virtio_dev.o build/virtio_gpu.o build/virtio_snd.o build/ninep.o build/web_job.o \
+    build/fb.o build/console.o build/console_font.o build/thread.o build/fd.o build/tty.o build/smp.o build/task.o build/futex.o build/mapping.o build/jobs.o build/sha256.o build/script.o build/pci.o build/nvme.o build/ahci.o build/filters.o build/textutils.o build/shellext.o build/usb.o build/tls.o build/crypto.o build/x509.o build/trust.o build/ssh.o build/netserv.o build/fat32.o build/random.o build/virtio_rng.o build/sshkey.o build/virtio_dev.o build/virtio_gpu.o build/virtio_snd.o build/ninep.o build/web_job.o build/bootinfo.o \
     build/input.o build/fwcfg.o build/display_mode.o "${GUI_OBJS[@]}" "${DOOM_OBJS[@]}" \
     -o build/kernel.elf
 

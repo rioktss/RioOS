@@ -12,7 +12,8 @@ GUI v1.18 (tests/qemu_gui_touch.py: touch screen through virtio-multitouch, fed 
 GUI v1.18.1 (tests/qemu_gui_flush.py: rectangle flush, host picture == guest frame buffer; tests/run_scripts_test.sh: launcher scripts),
 idle behaviour (tests/qemu_idle.py: wfi idle, host CPU use, latency, sleep accuracy, tick experiments),
 network extras + HTTPS against tests/qemu_fake_peer2.py,
-Browser app (1.20.0, tests/qemu_browser.py: pages, links, history, redirects, chunked, 404, big pages, stop, busy shell, HTTPS) against local servers on a TAP network.
+Browser app (1.20.0, tests/qemu_browser.py: pages, links, history, redirects, chunked, 404, big pages, stop, busy shell, HTTPS) against local servers on a TAP network,
+rioos.iso (1.21.0, tests/qemu_iso.py: UEFI loader + RAM-disk root, booted from the ISO alone; skipped when no UEFI firmware is installed).
 """
 import os, re, pty, select, shutil, subprocess, sys, tempfile, time, tty
 
@@ -138,7 +139,7 @@ check("shell2", log, "hi\r\nmore", "cat: file not found", "==> /home/user/r1.txt
 log = run(C("ls /tmp", "ls /home/user/r1.txt"))
 check("tmp", log, "VFS: tmpfs mounted on /tmp.")
 log = run(C("fastfetch", "fastfetch --plain", "fastfetch -n -p | grep Kernel", "neofetch -h", "fastfetch --bogus", "man fastfetch", "which neofetch"), wait=3)
-check("fastfetch", log, "\x1b[1;36mOS\x1b[0m: RioOS aarch64", "\x1b[0m@\x1b[1;36mRioOS\x1b[0m", "\x1b[100m   ", ".d$$b", "OS: RioOS aarch64", "Kernel: Mykernel 1.20.0", "CPU: Cortex-A72 (1)",
+check("fastfetch", log, "\x1b[1;36mOS\x1b[0m: RioOS aarch64", "\x1b[0m@\x1b[1;36mRioOS\x1b[0m", "\x1b[100m   ", ".d$$b", "OS: RioOS aarch64", "Kernel: Mykernel 1.21.0", "CPU: Cortex-A72 (1)",
       "Memory: ", "Heap: ", "Disk (/): ", "Local IP: ", "Processes: ", "Packages: ", "Scheduler: preemptive, 100 Hz", "usage: fastfetch [--no-logo|-n] [--plain|-p]",
       "unknown option '--bogus'", "NAME: fastfetch", "neofetch: shell built-in")
 piped = log.split(">>> fastfetch -n -p | grep Kernel", 1)[1].split(">>>", 1)[0] if ">>> fastfetch -n -p | grep Kernel" in log else ""
@@ -533,6 +534,19 @@ if os.environ.get("RIOOS_SKIP_BROWSERTESTS") != "1" and os.environ.get("RIOOS_SK
         print("  browser tests: %s checks, %s failed" % (m.group(1), m.group(2)))
     elif out.startswith("SKIP"): print("  " + out.strip().splitlines()[0])
     else: fails += 1; total += 1; print("  FAIL  browser tests did not finish\n" + (out + r.stderr)[-600:])
+
+# v1.21: rioos.iso - kernel + disk image in one UEFI-bootable CD, booted by firmware + loader with nothing else attached
+if os.environ.get("RIOOS_SKIP_ISOTESTS") != "1":
+    print("== v1.21 tests (tests/qemu_iso.py): boot from rioos.iso only")
+    r = subprocess.run([sys.executable, os.path.join(ROOT, "tests", "qemu_iso.py")], capture_output=True, text=True, env=dict(os.environ, QEMU=QEMU, RIOOS_TEST_TOUCH="0"))
+    out = r.stdout
+    m = re.search(r"iso qemu: (\d+) checks, (\d+) failed", out)
+    if m:
+        total += int(m.group(1)); fails += int(m.group(2))
+        print("\n".join(l for l in out.splitlines() if l.startswith("SKIP") or "FAIL" in l))
+        print("  iso tests: %s checks, %s failed" % (m.group(1), m.group(2)))
+    elif out.startswith("SKIP"): print("  " + out.strip().splitlines()[0])
+    else: fails += 1; total += 1; print("  FAIL  iso tests did not finish\n" + (out + r.stderr)[-600:])
 
 shutil.rmtree(TMP, ignore_errors=True)
 print("\n%d checks, %d failed" % (total, fails))

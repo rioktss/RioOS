@@ -37,6 +37,16 @@ _start:
     /* QEMU virt bare-metal ELF boots provide the generated DTB at the
        start of RAM. Save that address before BSS is cleared. */
     mov x27, #0x40000000
+    mov x28, #0
+
+    /* Entered from the UEFI loader (rioos.iso)?  x0 = device tree, x1 = "RIOSBOOT", x2 = boot-info block.
+       A plain QEMU -kernel start leaves x1 = 0, so that path keeps the fixed device-tree address above. */
+    ldr x9, =0x52494F53424F4F54
+    cmp x1, x9
+    b.ne 1f
+    mov x27, x0
+    mov x28, x2
+1:
 
     /* QEMU virt PL011: direct 'B' tells us execution reached reset entry. */
     mov x9, #0x9000000
@@ -60,6 +70,8 @@ clear_bss:
 bss_done:
     ldr x0, =boot_dtb_ptr
     str x27, [x0]
+    ldr x0, =boot_info_ptr
+    str x28, [x0]
 
     mrs x0, CurrentEL
     lsr x0, x0, #2

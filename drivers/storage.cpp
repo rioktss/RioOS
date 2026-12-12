@@ -29,11 +29,32 @@
 #include "nvme.h"
 #include "ahci.h"
 #include "uart.h"
+#include "bootinfo.h"
 
 /* Backends: virtio-blk first (existing behaviour); if no virtio disk exists,
-   fall back to NVMe, then AHCI/SATA found through PCIe. */
-enum Backend { BK_NONE = 0, BK_VIRTIO, BK_NVME, BK_AHCI };
+   fall back to NVMe, then AHCI/SATA found through PCIe.
+   BK_RAM: the root disk image the UEFI loader copied into RAM when the machine was started from rioos.iso (a CD is read-only,
+   so that session is "live": changes are lost at power-off).  A real disk that already carries a MyFS wins over it, which is how
+   a persistent disk is attached to an ISO boot. */
+enum Backend { BK_NONE = 0, BK_VIRTIO, BK_NVME, BK_AHCI, BK_RAM };
 static int backend = BK_NONE;
+static uint8_t* ram_root = 0;
+static uint64_t ram_root_sectors = 0;
+
+static uint8_t probe_sector[512] __attribute__((aligned(16)));
+
+/* 1 when sector 0 of the given disk backend starts with the MyFS superblock magic. */
+static int disk_has_myfs(int bk)
+{
+    for (int i = 0; i < 512; ++i) probe_sector[i] = 0;
+    int rc = -1;
+    if (bk == BK_VIRTIO) rc = virtio_blk_read(0, probe_sector);
+    else if (bk == BK_NVME) rc = nvme_read(0, probe_sector);
+    else if (bk == BK_AHCI) rc = ahci_read(0, probe_sector);
+    if (rc != 0) return 0;
+    uint32_t magic = (uint32_t)probe_sector[0] | ((uint32_t)probe_sector[1] << 8) | ((uint32_t)probe_sector[2] << 16) | ((uint32_t)probe_sector[3] << 24);
+    return magic == 0x4D4B4653U;
+}
 
 void storage_init()
 {
@@ -42,10 +63,25 @@ void storage_init()
     nvme_init();
     usb_init();
     ahci_init();
-    if (virtio_blk_ready()) backend = BK_VIRTIO;
-    else if (nvme_ready()) { backend = BK_NVME; uart_puts("Storage: root disk on NVMe.\r\n"); }
-    else if (ahci_ready()) { backend = BK_AHCI; uart_puts("Storage: root disk on AHCI/SATA.\r\n"); }
-    else backend = BK_NONE;
+    int disk = BK_NONE;
+    if (virtio_blk_ready()) disk = BK_VIRTIO;
+    else if (nvme_ready()) { disk = BK_NVME; uart_puts("Storage: root disk on NVMe.\r\n"); }
+    else if (ahci_ready()) { disk = BK_AHCI; uart_puts("Storage: root disk on AHCI/SATA.\r\n"); }
+    backend = disk;
+
+    const RiosBootInfo* bi = bootinfo_get();
+    if (bi && bi->ramdisk_base != 0 && bi->ramdisk_size >= 512)
+    {
+        if (disk != BK_NONE && disk_has_myfs(disk))
+            uart_puts("Storage: ISO boot, but an attached disk already holds a MyFS: using it as root (persistent).\r\n");
+        else
+        {
+            ram_root = (uint8_t*)bi->ramdisk_base;
+            ram_root_sectors = bi->ramdisk_size / 512ULL;
+            backend = BK_RAM;
+            uart_puts("Storage: root disk is the RAM disk loaded from rioos.iso (live session: changes are lost at power-off).\r\n");
+        }
+    }
 }
 
 int storage_ready()
@@ -55,6 +91,7 @@ int storage_ready()
         case BK_VIRTIO: return virtio_blk_ready();
         case BK_NVME: return nvme_ready();
         case BK_AHCI: return ahci_ready();
+        case BK_RAM: return ram_root != 0;
         default: return virtio_blk_ready();
     }
 }
@@ -65,6 +102,13 @@ int storage_read_sector(uint64_t sector, void* buffer)
     {
         case BK_NVME: return nvme_read(sector, buffer);
         case BK_AHCI: return ahci_read(sector, buffer);
+        case BK_RAM:
+        {
+            if (!ram_root || sector >= ram_root_sectors || !buffer) return -1;
+            const uint8_t* src = ram_root + sector * 512ULL; uint8_t* d = (uint8_t*)buffer;
+            for (int i = 0; i < 512; ++i) d[i] = src[i];
+            return 0;
+        }
         default: return virtio_blk_read(sector, buffer);
     }
 }
@@ -75,6 +119,13 @@ int storage_write_sector(uint64_t sector, const void* buffer)
     {
         case BK_NVME: return nvme_write(sector, buffer);
         case BK_AHCI: return ahci_write(sector, buffer);
+        case BK_RAM:
+        {
+            if (!ram_root || sector >= ram_root_sectors || !buffer) return -1;
+            uint8_t* dst = ram_root + sector * 512ULL; const uint8_t* s2 = (const uint8_t*)buffer;
+            for (int i = 0; i < 512; ++i) dst[i] = s2[i];
+            return 0;
+        }
         default: return virtio_blk_write(sector, buffer);
     }
 }
@@ -85,6 +136,7 @@ int storage_flush()
     {
         case BK_NVME: return nvme_flush();
         case BK_AHCI: return ahci_flush();
+        case BK_RAM: return 0;
         default: return virtio_blk_flush();
     }
 }
@@ -97,6 +149,17 @@ void storage_status()
     {
         case BK_NVME: nvme_status(); break;
         case BK_AHCI: ahci_status(); break;
+        case BK_RAM:
+        {
+            uart_puts("RAM disk (rioos.iso live session): ");
+            uint64_t mib = ram_root_sectors / 2048ULL;
+            char tmp[24]; int n = 0;
+            if (mib == 0) tmp[n++] = '0';
+            while (mib > 0 && n < 20) { tmp[n++] = (char)('0' + (mib % 10ULL)); mib /= 10ULL; }
+            while (n > 0) uart_putc(tmp[--n]);
+            uart_puts(" MiB, changes are lost at power-off.\r\n");
+            break;
+        }
         default: virtio_blk_status(); break;
     }
 }

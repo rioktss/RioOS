@@ -24,6 +24,7 @@
 
 #include "memory.h"
 #include "uart.h"
+#include "bootinfo.h"
 
 #define RAM_START       RIOOS_RAM_START
 #define RAM_SIZE        RIOOS_RAM_SIZE
@@ -50,6 +51,13 @@ static uint64_t align16(uint64_t value)
 void memory_init()
 {
     heap_start = align16((uint64_t)__heap_start);
+#ifndef HOST_TEST
+    /* Started by the UEFI loader (rioos.iso): the boot-info block, the device-tree copy and the RAM disk sit right after the kernel image. */
+    {
+        const RiosBootInfo* bi = bootinfo_get();
+        if (bi && bi->reserved_end > heap_start) heap_start = align16(bi->reserved_end);
+    }
+#endif
     heap_current = heap_start;
     heap_head = 0;
     heap_live = 0;

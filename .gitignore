@@ -29,3 +29,6 @@ Thumbs.db
 *.tmp
 *.swp
 *~
+
+# bootable image built by linux/build-iso.sh
+*.iso

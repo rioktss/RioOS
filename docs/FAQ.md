@@ -98,6 +98,11 @@ In order: (1) 1.18.1 or newer (QEMU's warning flood is filtered; only changed re
 (3) Try `RIOOS_GL=1` (OpenGL window, experimental). (4) `RIOOS_DISPLAY=sdl` if your QEMU has SDL. (5) A smaller `RIOOS_MEM` does not help. RioOS runs in QEMU's CPU emulator (TCG) on a phone - there is no KVM in Termux - so everything is slower than on a PC; the GUI's own drawing costs about 0.3 ms of host CPU per frame.
 A real GPU (3D) acceleration is not possible: RioOS draws with a software renderer and has no 3D driver for virgl.
 
+## How do I boot RioOS from a single ISO?
+
+Since 1.21.0: `bash linux/build.sh && bash linux/build-iso.sh` makes `build/rioos.iso` (kernel + disk image + a UEFI loader), and `bash linux/run-iso.sh` boots it in QEMU with nothing else attached - no `-kernel`, no disk file. QEMU needs a UEFI firmware file for that (Debian / Ubuntu: `apt install qemu-efi-aarch64`; the script finds it, or set `RIOOS_FW=<file>`). The CI workflow builds the same file and publishes it in the GitHub release (`latest`, and one per tag `v*`): download `rioos.iso` and run `bash linux/run-iso.sh rioos.iso`.
+The system you get is a **live session**: "/" is a copy of the disk image in RAM, so files you create are gone after `poweroff`. To keep them, make a copy of `storage/disk.img` and attach it: `RIOOS_DISK=mydisk.img bash linux/run-iso.sh` - a disk that already holds a RioOS file system is used as "/" instead of the RAM disk. Details and limits (QEMU only, no USB-stick image, tested on EDK II): [BUILD_AND_RUN.md](./BUILD_AND_RUN.md), *Boot from rioos.iso*.
+
 ## Is there a web browser?
 
 Yes, since 1.20.0: the **eighth icon** of the GUI home screen ("www", teal) is **Browser**, a minimal one. Type an address (or words to search on DuckDuckGo Lite) in the address field, tap links, go back / forward, reload or stop. It opens

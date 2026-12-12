@@ -35,6 +35,20 @@ def find_qemu():
     return shutil.which("qemu-system-aarch64") or "qemu-system-aarch64"
 
 
+def find_firmware():
+    """UEFI firmware for the rioos.iso boot tests: $EDK2_FW, the copy next to the QEMU build, or a distribution package"""
+    cands = [os.environ.get("EDK2_FW", ""), "/tmp/claude-0/iso/edk2-aarch64-code.fd",
+             "/usr/share/qemu-efi-aarch64/QEMU_EFI.fd", "/usr/share/AAVMF/AAVMF_CODE.fd", "/usr/share/edk2/aarch64/QEMU_EFI.fd"]
+    for c in cands:
+        if c and os.path.exists(c): return c
+    bz = "/home/claude/work/qemu/qemu-src/pc-bios/edk2-aarch64-code.fd.bz2"
+    if os.path.exists(bz):
+        import bz2
+        out = os.path.join(tempfile.gettempdir(), "edk2-aarch64-code.fd")
+        if not os.path.exists(out):
+            with open(out, "wb") as f: f.write(bz2.open(bz).read())
+        return out
+    return None
 def have_user_net(qemu):
     r = subprocess.run([qemu, "-netdev", "help"], capture_output=True, text=True)
     return "user" in (r.stdout + r.stderr).split()
@@ -61,18 +75,29 @@ def read_ppm(path):
 
 class Guest:
     def __init__(self, display="gui", gpu="virtio", extra=(), tz=420, mem="256M", smp=None, fwcfg=True, keep_disk=False,
-                 devices=True, serial_only=False, disk_from=None, touch=None, usernet=True):
+                 devices=True, serial_only=False, disk_from=None, touch=None, usernet=True, iso=None, el2=True, persist=None):
         self.tmp = tempfile.mkdtemp(prefix="rioos-gui-")
         self.disk = os.path.join(self.tmp, "disk.img")
         shutil.copy(disk_from or os.path.join(ROOT, "storage", "disk.img"), self.disk)
         self.mon = os.path.join(self.tmp, "mon.sock")
         self.qsock = os.path.join(self.tmp, "qmp.sock")
-        args = [find_qemu(), "-M", "virt,gic-version=2,virtualization=on", "-global", "virtio-mmio.force-legacy=false",
+        # iso: boot rioos.iso through UEFI firmware instead of -kernel (the CD is the only boot medium; no virtio-blk root disk unless
+        # persist=True, which attaches a copy of storage/disk.img the way a -kernel run would); el2=False starts at EL1 (no virtualization=on)
+        self.iso = iso
+        machine = "virt,gic-version=2" + (",virtualization=on" if el2 else "")
+        args = [find_qemu(), "-M", machine, "-global", "virtio-mmio.force-legacy=false",
                 "-cpu", "cortex-a72", "-m", mem, "-display", "none", "-serial", "stdio",
-                "-monitor", "unix:%s,server,nowait" % self.mon, "-qmp", "unix:%s,server,nowait" % self.qsock,
-                "-kernel", os.path.join(ROOT, "build", "kernel.elf"), "-no-reboot",
-                "-drive", "if=none,format=raw,file=%s,id=vd0" % self.disk, "-device", "virtio-blk-device,drive=vd0",
-                "-device", "virtio-rng-device"]
+                "-monitor", "unix:%s,server,nowait" % self.mon, "-qmp", "unix:%s,server,nowait" % self.qsock, "-no-reboot"]
+        if iso:
+            fw = find_firmware()
+            if not fw: raise RuntimeError("no UEFI firmware (set EDK2_FW)")
+            args += ["-bios", fw, "-drive", "if=none,id=cd,media=cdrom,format=raw,readonly=on,file=%s" % iso,
+                     "-device", "virtio-scsi-pci", "-device", "scsi-cd,drive=cd"]
+            if persist: args += ["-drive", "if=none,format=raw,file=%s,id=vd0" % self.disk, "-device", "virtio-blk-device,drive=vd0"]
+        else:
+            args += ["-kernel", os.path.join(ROOT, "build", "kernel.elf"),
+                     "-drive", "if=none,format=raw,file=%s,id=vd0" % self.disk, "-device", "virtio-blk-device,drive=vd0"]
+        args += ["-device", "virtio-rng-device"]
         if usernet and have_user_net(args[0]): args += ["-netdev", "user,id=n1,ipv4=on,ipv6=off", "-device", "virtio-net-device,netdev=n1"]
         if gpu == "virtio": args += ["-device", "virtio-gpu-device"]
         elif gpu == "ramfb": args += ["-device", "ramfb"]

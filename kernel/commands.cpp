@@ -521,10 +521,10 @@ static void command_mount(const char* argument)
     uart_puts("Mounts\r\n------\r\n");
     uart_puts("block device   : "); {
         int bk = storage_backend();
-        uart_puts(!storage_ready() ? "none" : bk == 2 ? "NVMe (ready)" : bk == 3 ? "AHCI/SATA (ready)" : "virtio-blk (ready)");
+        uart_puts(!storage_ready() ? "none" : bk == 2 ? "NVMe (ready)" : bk == 3 ? "AHCI/SATA (ready)" : bk == 4 ? "RAM disk from rioos.iso (ready)" : "virtio-blk (ready)");
     }
     uart_puts("\r\nroot (/)       : myfs, ");
-    uart_puts(fs_persistent() ? "persistent (disk-backed)" : "RAM only (not persistent)");
+    uart_puts(storage_backend() == 4 && fs_persistent() ? "live (RAM disk from rioos.iso, lost at power-off)" : fs_persistent() ? "persistent (disk-backed)" : "RAM only (not persistent)");
     uart_puts(fs_is_readonly() ? ", ro" : ", rw");
     uart_puts("\r\njournal        : ");
     if (ji.enabled)
