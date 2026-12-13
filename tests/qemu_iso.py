@@ -62,13 +62,13 @@ def sha(path):
     return h.hexdigest()
 
 
-def build_iso(out, kernel=KERNEL, disk=DISK):
+def build_iso(out, kernel=KERNEL, disk=DISK, extra=()):
     """the same two steps linux/build-iso.sh does, with other inputs for the negative tests"""
-    if kernel == KERNEL and disk == DISK:
+    if kernel == KERNEL and disk == DISK and not extra:
         r = subprocess.run(["bash", os.path.join(ROOT, "linux", "build-iso.sh"), "-o", out], capture_output=True, text=True)
         return r.returncode, r.stdout + r.stderr
     efi = os.path.join(ROOT, "build", "uefi", "BOOTAA64.EFI")
-    r = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "mkiso.py"), "-o", out, "--loader", efi, "--kernel", kernel, "--disk", disk],
+    r = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "mkiso.py"), "-o", out, "--loader", efi, "--kernel", kernel, "--disk", disk, *extra],
                        capture_output=True, text=True)
     return r.returncode, r.stdout + r.stderr
 
@@ -201,6 +201,23 @@ def main():
         with open(bad_disk, "wb") as f: f.write(b"\0" * 1000)
         rc3, out3 = build_iso(os.path.join(TMP, "odd.iso"), disk=bad_disk)
         ok("mkiso refuses a disk image that is not a multiple of 512 bytes", rc3 != 0 and "multiple of 512" in out3, out3)
+        # the reported failure: a kernel.elf of the right size whose head is zero (interrupted link) must never be packed into an ISO
+        with open(KERNEL, "rb") as f: kdata = f.read()
+        zhead = os.path.join(TMP, "zero-head.elf")
+        with open(zhead, "wb") as f: f.write(b"\0" * (3 << 20) + kdata[3 << 20:])
+        zout = os.path.join(TMP, "zero-head.iso")
+        rc4, out4 = build_iso(zout, kernel=zhead)
+        ok("mkiso refuses a kernel.elf whose first 3 MiB are zero", rc4 != 0 and "ELF magic" in out4 and not os.path.exists(zout), out4)
+        trunc = os.path.join(TMP, "trunc.elf")
+        with open(trunc, "wb") as f: f.write(kdata[:len(kdata) // 2])
+        rc5, out5 = build_iso(os.path.join(TMP, "trunc.iso"), kernel=trunc)
+        ok("mkiso refuses a truncated kernel.elf", rc5 != 0 and "truncated" in out5, out5)
+        ztail = os.path.join(TMP, "zero-tail.elf")
+        with open(ztail, "wb") as f: f.write(kdata[:len(kdata) - (1 << 20)] + b"\0" * (1 << 20))
+        rc6, out6 = build_iso(os.path.join(TMP, "zero-tail.iso"), kernel=ztail)
+        ok("mkiso refuses a kernel.elf whose tail (section headers) is zero", rc6 != 0 and "section" in out6, out6)
+        ok("mkiso tells how to rebuild", "linux/build.sh --clean" in out4)
+        ok("mkiso reports what it verified inside the image (kernel size + sha256)", "verified inside the image: KERNEL.ELF %d B (%s)" % (len(kdata), hashlib.sha256(kdata).hexdigest()[:16]) in out2, out2)
 
     if want("main"):
         print("== boot from rioos.iso only (EL2, virtio-gpu)")
@@ -276,11 +293,12 @@ def main():
         fake = os.path.join(TMP, "fake.elf")
         with open(fake, "wb") as f: f.write(b"not an elf file " * 100)
         bad = os.path.join(TMP, "bad.iso")
-        rc, out = build_iso(bad, kernel=fake)
+        rc, out = build_iso(bad, kernel=fake, extra=("--skip-elf-check",))
         ok("ISO with a fake kernel builds", rc == 0, out)
         g = Guest(display="gui", iso=bad)
         try:
             found = g.wait_for("is not a little-endian AArch64 ELF64", 120)
+            ok("loader shows the first bytes it found", "first bytes of" in g.log and "6e 6f 74 20" in g.log, g.log[-600:])
             ok("loader reports the broken KERNEL.ELF", found, g.log[-600:])
             ok("the kernel was not started", "RioOS v1." not in g.log and "Starting the kernel..." not in g.log)
         finally:

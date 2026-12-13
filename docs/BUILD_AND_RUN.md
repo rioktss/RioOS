@@ -340,6 +340,18 @@ The available command set may change as RioOS evolves.
 
 ## 14. Troubleshooting
 
+### `RioOS loader: KERNEL.ELF is not a little-endian AArch64 ELF64 failed, status 0x8000000000000001`
+
+The `RIOOS/KERNEL.ELF` on the ISO does not start with `7f 45 4c 46` (the loader prints the first 8 bytes it found; a file of zeros is a kernel link that did not finish). Since 1.21.2 `build-iso.sh` refuses to pack such a file. Rebuild from scratch and check:
+
+```
+bash linux/build.sh --clean && bash linux/build-iso.sh
+file build/kernel.elf            # ELF 64-bit LSB executable, ARM aarch64
+head -c 4 build/kernel.elf | od -An -tx1     # 7f 45 4c 46
+```
+
+On Termux/Android a link can be killed for lack of memory or storage (`ld.lld` maps the whole output file first); build in the home directory (`~`), not on shared storage (`/sdcard`), keep 2 GB free, and run the build again. If it still happens, send `ls -l build/kernel.elf` and `sha256sum build/kernel.elf`.
+
 ### `qemu-system-aarch64: command not found`
 
 Install QEMU for your platform or point `QEMU` at the executable:

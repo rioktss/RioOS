@@ -299,7 +299,18 @@ EFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE* st)
     rc = kf->Read(kf, &n, eh);
     if (rc != EFI_SUCCESS || n != sizeof(eh)) return fail("read ELF header", rc);
     if (eh[0] != 0x7F || eh[1] != 'E' || eh[2] != 'L' || eh[3] != 'F' || eh[4] != 2 || eh[5] != 1 || le16(eh + 18) != 183)
+    {
+        /* say what was found: a file that begins with zeros is a damaged or unfinished build, not a wrong architecture */
+        say("\nRioOS loader: first bytes of \\RIOOS\\KERNEL.ELF:");
+        for (int i = 0; i < 8; ++i)
+        {
+            char hb[4] = { ' ', "0123456789abcdef"[eh[i] >> 4], "0123456789abcdef"[eh[i] & 15], 0 };
+            say(hb);
+        }
+        say("  (expected 7f 45 4c 46 02 01 ..)\n");
+        say("RioOS loader: the kernel on this medium is damaged or incomplete - rebuild: bash linux/build.sh --clean && bash linux/build-iso.sh\n");
         return fail("KERNEL.ELF is not a little-endian AArch64 ELF64", EFI_LOAD_ERROR);
+    }
     u64 entry = le64(eh + 24), phoff = le64(eh + 32);
     u32 phentsize = le16(eh + 54), phnum = le16(eh + 56);
     if (phentsize < 56 || phnum == 0 || phnum > 16) return fail("ELF program headers", EFI_LOAD_ERROR);

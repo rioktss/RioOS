@@ -33,6 +33,13 @@ for f in build/kernel.elf storage/disk.img; do
     [[ -s "$f" ]] || { echo "ERROR: $f missing - run 'bash linux/build.sh' first" >&2; exit 1; }
 done
 
+# an interrupted or killed link can leave a kernel.elf of the right size whose head is still zero: stop here, loudly
+if [[ "$(head -c 4 build/kernel.elf | od -An -tx1 | tr -d ' \n')" != "7f454c46" ]]; then
+    echo "ERROR: build/kernel.elf does not start with the ELF magic 7f 45 4c 46 (first bytes: $(head -c 8 build/kernel.elf | od -An -tx1))" >&2
+    echo "       the kernel build was interrupted or is damaged - run: bash linux/build.sh --clean" >&2
+    exit 1
+fi
+
 mkdir -p build/uefi "$(dirname "$OUT")"
 "$CLANG" --target=aarch64-unknown-windows -ffreestanding -fno-stack-protector -mno-stack-arg-probe -fshort-wchar -fno-builtin \
     -mgeneral-regs-only -O2 -Wall -Wextra ${LOADER_WERROR:+-Werror} -c boot/uefi/loader.c -o build/uefi/loader.o

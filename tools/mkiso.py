@@ -175,7 +175,7 @@ class Fat16:
         for i in range(nfats):
             off = (reserved + i * fat_sectors) * SECTOR
             img[off:off + len(fat_bytes)] = fat_bytes
-        return bytes(img)
+        return img
 
 
 # ------------------------------------------------------------------------------------------------------------- ISO 9660
@@ -300,7 +300,114 @@ def build_iso(efi_image, label, readme):
     put(lba_cat, cat)
 
     put(lba_efi, efi_image)
-    return bytes(out)
+    return out
+
+
+# ------------------------------------------------------------------------------------------------------- input checks
+def sha256_hex(data):
+    import hashlib
+    return hashlib.sha256(data).hexdigest()
+
+
+def check_kernel_elf(data, name="kernel.elf"):
+    """Refuse a kernel that is not a complete AArch64 little-endian ELF64 (an interrupted link leaves a file of the right size whose
+    head or tail is still zero).  Returns an error text, or None when the file looks complete."""
+    n = len(data)
+    if n < 64:
+        return "%s is only %d bytes long" % (name, n)
+    if data[:4] != b"\x7fELF":
+        return "%s does not start with the ELF magic 7f 45 4c 46 (first bytes: %s)" % (name, data[:8].hex(" "))
+    if data[4] != 2 or data[5] != 1:
+        return "%s is not a little-endian ELF64 file" % name
+    e_type, e_machine = struct.unpack_from("<HH", data, 16)
+    if e_machine != 183:
+        return "%s is not an AArch64 ELF (e_machine %d, expected 183)" % (name, e_machine)
+    if e_type not in (2, 3):
+        return "%s is not an executable ELF (e_type %d)" % (name, e_type)
+    entry, phoff, shoff = struct.unpack_from("<QQQ", data, 24)
+    phentsize, phnum, shentsize, shnum, shstrndx = struct.unpack_from("<HHHHH", data, 54)
+    if phnum == 0 or phentsize < 56 or phoff + phnum * phentsize > n:
+        return "%s: the program header table is missing or lies outside the file" % name
+    loads = 0
+    entry_ok = False
+    code_checked = False
+    for i in range(phnum):
+        p_type, p_flags, p_off, p_vaddr, p_paddr, p_filesz, p_memsz, _ = struct.unpack_from("<IIQQQQQQ", data, phoff + i * phentsize)
+        if p_type != 1:
+            continue
+        loads += 1
+        if p_off + p_filesz > n:
+            return "%s is truncated: segment %d needs file bytes up to %d, the file has %d" % (name, i, p_off + p_filesz, n)
+        if p_vaddr <= entry < p_vaddr + p_memsz:
+            entry_ok = True
+        if (p_flags & 1) and p_filesz and not code_checked:       # the executable segment must hold code, not zeros
+            code_checked = True
+            if not any(data[p_off:p_off + min(p_filesz, 4096)]):
+                return "%s: the first 4 KiB of the code segment are all zero (incomplete link?)" % name
+    if loads == 0:
+        return "%s has no loadable segment" % name
+    if not entry_ok:
+        return "%s: the entry point 0x%x is outside every loadable segment" % (name, entry)
+    if shnum:                                                      # the linker writes the section headers last
+        if shoff + shnum * shentsize > n or shentsize < 64:
+            return "%s is truncated: the section header table (offset %d) is cut off" % (name, shoff)
+        sh = shoff + shstrndx * shentsize
+        sh_type, = struct.unpack_from("<I", data, sh + 4)
+        sh_off, sh_size = struct.unpack_from("<QQ", data, sh + 24)
+        if sh_type != 3 or sh_off + sh_size > n or b".text" not in data[sh_off:sh_off + sh_size]:
+            return "%s: the section name table is missing or damaged (incomplete link?)" % name
+    return None
+
+
+def fat16_extract(img, path):
+    """Read a file back out of a FAT16 image built by Fat16 (used to verify the image before it is written)."""
+    bps, spc, rsv, nfats, rootent = struct.unpack_from("<HBHBH", img, 11)
+    fatsz = struct.unpack_from("<H", img, 22)[0]
+    root_sectors = rootent * 32 // bps
+    data_start = rsv + nfats * fatsz + root_sectors
+    fat = struct.unpack_from("<%dH" % (fatsz * bps // 2), img, rsv * bps)
+
+    def chain(c):
+        out = []
+        while 2 <= c < 0xFFF8:
+            out.append(c)
+            c = fat[c]
+        return out
+
+    def read_dir(raw):
+        ents = {}
+        for i in range(0, len(raw), 32):
+            e = raw[i:i + 32]
+            if e[0] == 0:
+                break
+            if e[0] == 0xE5 or e[11] & 8:
+                continue
+            nm = bytes(e[:8]).decode().rstrip() + ("." + bytes(e[8:11]).decode().rstrip() if bytes(e[8:11]).strip() else "")
+            ents[nm] = (struct.unpack_from("<H", e, 26)[0], struct.unpack_from("<I", e, 28)[0])
+        return ents
+
+    def clusters(c):
+        return b"".join(bytes(img[(data_start + (x - 2) * spc) * bps:(data_start + (x - 1) * spc) * bps]) for x in chain(c))
+
+    cur = read_dir(img[(rsv + nfats * fatsz) * bps:data_start * bps])
+    parts = path.split("/")
+    for i, part in enumerate(parts):
+        c, size = cur[part]
+        if i == len(parts) - 1:
+            return clusters(c)[:size]
+        cur = read_dir(clusters(c))
+    raise KeyError(path)
+
+
+def read_stable(path):
+    """Read a whole file twice; a file that changes between the reads (still being written by a linker) is refused."""
+    with open(path, "rb") as f:
+        a = f.read()
+    with open(path, "rb") as f:
+        b = f.read()
+    if a != b or len(a) != os.path.getsize(path):
+        sys.exit("mkiso: %s changed while it was being read (a build still running?): run the build to the end first" % path)
+    return a
 
 
 def main():
@@ -310,6 +417,7 @@ def main():
     ap.add_argument("--kernel", required=True, help="build/kernel.elf")
     ap.add_argument("--disk", required=True, help="storage/disk.img")
     ap.add_argument("--label", default="RIOOS")
+    ap.add_argument("--skip-elf-check", action="store_true", help="tests only: accept a kernel that is not a complete AArch64 ELF")
     a = ap.parse_args()
 
     for p in (a.loader, a.kernel, a.disk):
@@ -318,22 +426,48 @@ def main():
     if os.path.getsize(a.disk) % 512:
         sys.exit("mkiso: disk image size must be a multiple of 512")
 
-    files = {
-        "EFI/BOOT/BOOTAA64.EFI": (a.loader, os.path.getsize(a.loader)),
-        "RIOOS/KERNEL.ELF": (a.kernel, os.path.getsize(a.kernel)),
-        "RIOOS/DISK.IMG": (a.disk, os.path.getsize(a.disk)),
-    }
+    # the inputs are read once, checked, and put into the image from memory: what is checked is what is stored
+    loader = read_stable(a.loader)
+    kernel = read_stable(a.kernel)
+    disk = read_stable(a.disk)
+    if loader[:2] != b"MZ":
+        sys.exit("mkiso: %s is not a PE/COFF (UEFI) application" % a.loader)
+    if not a.skip_elf_check:
+        err = check_kernel_elf(kernel, a.kernel)
+        if err:
+            sys.exit("mkiso: ERROR: %s\nmkiso: the kernel is damaged or unfinished - rebuild it with: bash linux/build.sh --clean" % err)
+
+    files = {"EFI/BOOT/BOOTAA64.EFI": loader, "RIOOS/KERNEL.ELF": kernel, "RIOOS/DISK.IMG": disk}
     fat = Fat16(files, a.label).build()
     readme = (b"RioOS bootable image (UEFI, AArch64)\r\n"
               b"Boot it with QEMU virt + EDK II firmware; see docs/BUILD_AND_RUN.md (linux/run-iso.sh).\r\n"
               b"The boot image is the El Torito FAT volume: EFI/BOOT/BOOTAA64.EFI, RIOOS/KERNEL.ELF, RIOOS/DISK.IMG.\r\n")
     iso = build_iso(fat, a.label.upper(), readme)
+
+    # read everything back out of the finished image (ISO 9660 -> El Torito -> FAT16) and compare with the inputs
+    br = bytes(iso[17 * CD_SECTOR:18 * CD_SECTOR])
+    cat_lba = struct.unpack_from("<I", br, 71)[0]
+    efi_lba = struct.unpack_from("<I", iso, cat_lba * CD_SECTOR + 40)[0]
+    boot_img = memoryview(iso)[efi_lba * CD_SECTOR:]
+    for path, src in files.items():
+        back = fat16_extract(boot_img, path)
+        if back != src:
+            sys.exit("mkiso: INTERNAL ERROR: %s inside the image differs from its input (%d vs %d bytes) - not written" % (path, len(back), len(src)))
+    digest = sha256_hex(iso)
+
     tmp = a.output + ".tmp"
     with open(tmp, "wb") as f:
         f.write(iso)
+        f.flush()
+        os.fsync(f.fileno())
+    with open(tmp, "rb") as f:                                   # the file on disk must be what was built (disk full, flaky storage)
+        if sha256_hex(f.read()) != digest:
+            os.unlink(tmp)
+            sys.exit("mkiso: the written file differs from the image that was built (storage problem?) - not published")
     os.replace(tmp, a.output)
-    print("mkiso: %s (%d MiB): loader %d B, kernel %d B, disk %d B" % (a.output, len(iso) >> 20,
-          os.path.getsize(a.loader), os.path.getsize(a.kernel), os.path.getsize(a.disk)))
+    print("mkiso: %s (%d MiB, sha256 %s)" % (a.output, len(iso) >> 20, digest[:16]))
+    print("mkiso: verified inside the image: KERNEL.ELF %d B (%s) = %s, DISK.IMG %d B, BOOTAA64.EFI %d B" % (
+          len(kernel), sha256_hex(kernel)[:16], a.kernel, len(disk), len(loader)))
 
 
 if __name__ == "__main__":
